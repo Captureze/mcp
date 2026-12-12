@@ -29,6 +29,9 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # A healthy build takes one to two minutes. Without a limit a stuck build
+    # holds the runner for GitHub's default of six hours.
+    timeout-minutes: 30
     permissions:
       contents: read
       # GITHUB_TOKEN needs this to push to ghcr.io; it is not granted by default.
@@ -37,7 +40,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 
       # A pull request builds to prove the Dockerfile still works, but must not
@@ -75,9 +77,10 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          # arm64 costs little to build here and saves anyone on Apple silicon
-          # from running the image under emulation.
-          platforms: linux/amd64,linux/arm64
+          # amd64 only: that is what production runs. arm64 had to be built
+          # under QEMU, where `npm ci` took ten minutes on a cold cache and at
+          # times hung for hours. Apple silicon runs this image under emulation.
+          platforms: linux/amd64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
