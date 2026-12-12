@@ -4,6 +4,15 @@ import { createCapturezeServer, SERVER_NAME, SERVER_VERSION } from './server.ts'
 import type { ServerConfig } from './lib/config.ts';
 import type { FetchLike } from './lib/client.ts';
 import { protectedResourceMetadata, type OAuthProvider } from './lib/oauth.ts';
+import {
+  AI_CATALOG_MEDIA_TYPE,
+  aiCatalog,
+  isDiscoveryOnly,
+  readServerSurface,
+  SERVER_CARD_MEDIA_TYPE,
+  serverCard,
+  type ServerSurface,
+} from './lib/discovery.ts';
 
 export interface HttpOptions {
   config: ServerConfig;
@@ -17,11 +26,30 @@ export interface HttpOptions {
    * `cap_` key in the Authorization header.
    */
   oauth?: OAuthProvider;
+  /**
+   * Answer `initialize`, `tools/list` and the other listing methods on `/mcp`
+   * without a credential. Off by default: a connector whose `initialize`
+   * succeeds may take the server for one that needs no sign-in and never
+   * start OAuth. The server card below publishes the same list either way.
+   */
+  anonymousDiscovery?: boolean;
   /** Test seam: injected HTTP implementation for calls to the Captureze API. */
   fetchImpl?: FetchLike;
 }
 
 const API_KEY_PREFIX = 'cap_';
+
+/**
+ * The Server Card (SEP-2127) — public in every configuration, since it
+ * carries nothing but what the server offers. `/mcp/server-card` is the
+ * location the spec reserves (`<streamable-http-url>/server-card`), and the
+ * one the AI Catalog points at; the `.well-known` paths are where directories
+ * built on earlier drafts still look.
+ */
+const SERVER_CARD_PATH = '/mcp/server-card';
+const SERVER_CARD_PATHS = [SERVER_CARD_PATH, '/.well-known/mcp/server-card.json', '/.well-known/mcp.json'];
+/** Where domain-level discovery starts: an index pointing at the card. */
+const AI_CATALOG_PATH = '/.well-known/ai-catalog.json';
 const PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource/mcp';
 
 /**
@@ -164,6 +192,59 @@ export function createHttpApp(options: HttpOptions) {
     });
   }
 
+  // Tools are fixed at build time, so the surface is read once per process.
+  let surface: Promise<ServerSurface> | undefined;
+  const serverSurface = () => {
+    surface ??= readServerSurface((accessToken) =>
+      createCapturezeServer({ config, accessToken, fetchImpl: options.fetchImpl }),
+    ).catch((error: unknown) => {
+      surface = undefined;
+      throw error;
+    });
+    return surface;
+  };
+
+  const cors = (_req: Request, res: Response, next: express.NextFunction) => {
+    res.set({
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': '*',
+      'Cache-Control': 'public, max-age=3600',
+      // These documents name this endpoint's origin, which comes from the
+      // request when no public URL is pinned: a shared cache must key on it.
+      Vary: 'Host, X-Forwarded-Proto',
+    });
+    next();
+  };
+
+  app.options([...SERVER_CARD_PATHS, AI_CATALOG_PATH], cors, (_req, res) => {
+    res.status(204).end();
+  });
+  app.get(AI_CATALOG_PATH, cors, (req, res) => {
+    res
+      .type(AI_CATALOG_MEDIA_TYPE)
+      .send(JSON.stringify(aiCatalog(`${publicOrigin(req, oauth)}${SERVER_CARD_PATH}`)));
+  });
+  app.get(SERVER_CARD_PATHS, cors, async (req, res) => {
+    try {
+      const origin = publicOrigin(req, oauth);
+      const card = serverCard({
+        surface: await serverSurface(),
+        endpoint: `${origin}/mcp`,
+        config,
+        oauth: oauth
+          ? {
+              authorizationServerUrl: oauth.config.authorizationServerUrl,
+              resourceMetadataUrl: `${origin}${PROTECTED_RESOURCE_PATH}`,
+            }
+          : undefined,
+      });
+      res.type(SERVER_CARD_MEDIA_TYPE).send(JSON.stringify(card));
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not list the tools.' });
+    }
+  });
+
   app.get('/healthz', (_req, res) => {
     res.json({
       status: 'ok',
@@ -177,15 +258,7 @@ export function createHttpApp(options: HttpOptions) {
   if (oauth) {
     // Discovery is fetched by the connector's browser context, so both
     // documents are public and both need CORS.
-    const publicDocument = (_req: Request, res: Response, next: express.NextFunction) => {
-      res.set({
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': '*',
-        'Cache-Control': 'public, max-age=3600',
-      });
-      next();
-    };
+    const publicDocument = cors;
 
     app.options([...PROTECTED_RESOURCE_PATHS, ...AUTHORIZATION_SERVER_PATHS], publicDocument, (_req, res) => {
       res.status(204).end();
@@ -218,6 +291,12 @@ export function createHttpApp(options: HttpOptions) {
   app.post('/mcp', async (req, res) => {
     const presented = credentialFromRequest(req, config);
     if (!presented) {
+      if (options.anonymousDiscovery && isDiscoveryOnly(req.body)) {
+        // An empty token: listing calls no API, and anything that would is
+        // not a discovery method, so it never got this far.
+        await serve(req, res, '');
+        return;
+      }
       challenge(req, res, { oauth });
       return;
     }
@@ -260,6 +339,10 @@ export function createHttpApp(options: HttpOptions) {
       return;
     }
 
+    await serve(req, res, accessToken);
+  });
+
+  async function serve(req: Request, res: Response, accessToken: string): Promise<void> {
     const server = createCapturezeServer({ config, accessToken, fetchImpl: options.fetchImpl });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
 
@@ -280,7 +363,7 @@ export function createHttpApp(options: HttpOptions) {
         });
       }
     }
-  });
+  }
 
   // Stateless mode keeps no stream open between requests, so the server-push
   // half of Streamable HTTP has nothing to serve. A caller with no credential
