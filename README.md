@@ -182,14 +182,14 @@ client configs are unaffected.
 
 ## Configuration
 
-| Variable                           | Default                 | Meaning                                                                                       |
-| ---------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------- |
+| Variable                           | Default                 | Meaning                                                                                                                                                 |
+| ---------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `CAPTUREZE_API_KEY`                | —                       | API key. Needed by stdio to call tools (without it they are listed but refuse to run); the fallback for HTTP requests without an `Authorization` header |
-| `CAPTUREZE_BASE_URL`               | `https://captureze.com` | Captureze install (self-hosted or staging)                                                    |
-| `CAPTUREZE_TIMEOUT_MS`             | `180000`                | Upstream timeout — captures run a real browser and are slow                                   |
-| `CAPTUREZE_MAX_INLINE_IMAGE_BYTES` | `4500000`               | Above this, tools return a URL instead of inlining the image                                  |
-| `PORT` / `HOST`                    | `8787` / `127.0.0.1`    | HTTP transport bind                                                                           |
-| `CAPTUREZE_MCP_ALLOWED_HOSTS`      | —                       | `Host` header allowlist when binding beyond localhost                                         |
+| `CAPTUREZE_BASE_URL`               | `https://captureze.com` | Captureze install (self-hosted or staging)                                                                                                              |
+| `CAPTUREZE_TIMEOUT_MS`             | `180000`                | Upstream timeout — captures run a real browser and are slow                                                                                             |
+| `CAPTUREZE_MAX_INLINE_IMAGE_BYTES` | `4500000`               | Above this, tools return a URL instead of inlining the image                                                                                            |
+| `PORT` / `HOST`                    | `8787` / `127.0.0.1`    | HTTP transport bind                                                                                                                                     |
+| `CAPTUREZE_MCP_ALLOWED_HOSTS`      | —                       | `Host` header allowlist when binding beyond localhost                                                                                                   |
 
 A `.env` file in the working directory is loaded on startup.
 
