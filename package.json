@@ -1,7 +1,7 @@
 {
   "name": "@captureze/mcp",
   "version": "0.1.0",
-  "description": "Model Context Protocol server for Captureze \u2014 scheduled website screenshots, visual diffs and capture certificates for AI agents",
+  "description": "Model Context Protocol server for Captureze — scheduled website screenshots, visual diffs and capture certificates for AI agents",
   "license": "MIT",
   "author": "Captureze",
   "type": "module",
@@ -62,6 +62,8 @@
     "@eslint/js": "^10.0.1",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.0",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "eslint": "^10.8.1",
     "eslint-config-prettier": "^10.1.8",
     "prettier": "^3.9.6",

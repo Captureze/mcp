@@ -186,14 +186,14 @@ client configs are unaffected.
 
 ## Configuration
 
-| Variable                           | Default                 | Meaning                                                                                       |
-| ---------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------- |
-| `CAPTUREZE_API_KEY`                | —                       | API key. Required for stdio; the fallback for HTTP requests without an `Authorization` header |
-| `CAPTUREZE_BASE_URL`               | `https://captureze.com` | Captureze install (self-hosted or staging)                                                    |
-| `CAPTUREZE_TIMEOUT_MS`             | `180000`                | Upstream timeout — captures run a real browser and are slow                                   |
-| `CAPTUREZE_MAX_INLINE_IMAGE_BYTES` | `4500000`               | Above this, tools return a URL instead of inlining the image                                  |
-| `PORT` / `HOST`                    | `8787` / `127.0.0.1`    | HTTP transport bind                                                                           |
-| `CAPTUREZE_MCP_ALLOWED_HOSTS`      | —                       | `Host` header allowlist when binding beyond localhost                                         |
+| Variable                           | Default                 | Meaning                                                                                                                                                 |
+| ---------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CAPTUREZE_API_KEY`                | —                       | API key. Needed by stdio to call tools (without it they are listed but refuse to run); the fallback for HTTP requests without an `Authorization` header |
+| `CAPTUREZE_BASE_URL`               | `https://captureze.com` | Captureze install (self-hosted or staging)                                                                                                              |
+| `CAPTUREZE_TIMEOUT_MS`             | `180000`                | Upstream timeout — captures run a real browser and are slow                                                                                             |
+| `CAPTUREZE_MAX_INLINE_IMAGE_BYTES` | `4500000`               | Above this, tools return a URL instead of inlining the image                                                                                            |
+| `PORT` / `HOST`                    | `8787` / `127.0.0.1`    | HTTP transport bind                                                                                                                                     |
+| `CAPTUREZE_MCP_ALLOWED_HOSTS`      | —                       | `Host` header allowlist when binding beyond localhost                                                                                                   |
 
 A `.env` file in the working directory is loaded on startup.
 
@@ -233,6 +233,28 @@ chain, not an OpenID relying party.
 
 An unauthenticated `GET /mcp` is answered with the same `401` and pointer rather than `405`, so a
 connector that probes the endpoint before it knows how to authenticate is not sent to a dead end.
+
+### Tool discovery before sign-in
+
+Directories and clients that decide whether to install a server want its tool list before anyone
+signs in. Two ways to get it:
+
+- **Server Card**, always on: `GET /mcp/server-card` — the location
+  [SEP-2127](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2127-mcp-server-cards.md)
+  reserves — is a valid v1 Server Card (`com.captureze/mcp`, the endpoint, supported protocol
+  versions, how to authenticate), and `GET /.well-known/ai-catalog.json` is the AI Catalog that
+  points at it. The standard card lists no tools, so the same tools, prompts and resources an
+  authenticated `tools/list` returns ride along under `_meta` (`com.captureze/tools`, …). The same
+  card is also served at `/.well-known/mcp/server-card.json` and `/.well-known/mcp.json`, where
+  directories built on earlier drafts look.
+- **Anonymous listing on `/mcp`**, opt-in with `CAPTUREZE_MCP_ANONYMOUS_DISCOVERY=1`: `initialize`,
+  `tools/list`, `prompts/list`, `resources/list` and `ping` answer without a credential; a tool
+  call, `resources/read` or `prompts/get` still gets the `401`. It is off by default because a
+  connector whose `initialize` succeeds may decide the server needs no sign-in and never start
+  OAuth — try it on staging with each connector you support before turning it on in production.
+
+The stdio server starts without `CAPTUREZE_API_KEY` too: it lists its tools, and each call answers
+with how to get a key.
 
 ## Self-hosting the HTTP transport
 

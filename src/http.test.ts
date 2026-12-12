@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import { readFileSync } from 'node:fs';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import formats from 'ajv-formats';
+import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/sdk/types.js';
 import { createHttpApp, type HttpOptions } from './http.ts';
 import { loadConfig } from './lib/config.ts';
 import type { FetchLike } from './lib/client.ts';
@@ -294,6 +298,180 @@ describe('malformed requests', () => {
       const body = (await response.json()) as { jsonrpc: string; error: { message: string } };
       assert.equal(body.jsonrpc, '2.0');
       assert.match(body.error.message, /too large/i);
+    });
+  });
+});
+
+function rpc(base: string, body: unknown, headers: Record<string, string> = {}) {
+  return fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+const INITIALIZE = {
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'directory', version: '1' },
+  },
+};
+
+const SERVER_CARD_SCHEMA = JSON.parse(
+  readFileSync(new URL('./lib/fixtures/server-card.v1.schema.json', import.meta.url), 'utf8'),
+) as object;
+
+function validateServerCard(card: unknown): string[] {
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  formats.default(ajv);
+  ajv.addSchema(SERVER_CARD_SCHEMA, 'server-card.json');
+  const validate = ajv.getSchema('server-card.json#/$defs/ServerCard')!;
+  return validate(card)
+    ? []
+    : (validate.errors ?? []).map(
+        (error: { instancePath: string; message?: string }) => `${error.instancePath} ${error.message}`,
+      );
+}
+
+type Card = {
+  name: string;
+  version: string;
+  remotes: {
+    url: string;
+    supportedProtocolVersions: string[];
+    headers: { name: string; isRequired: boolean }[];
+  }[];
+  _meta: Record<string, unknown>;
+};
+
+const SERVER_CARD_PATHS = ['/mcp/server-card', '/.well-known/mcp/server-card.json', '/.well-known/mcp.json'];
+
+describe('server card', () => {
+  it('is a valid SEP-2127 card on every path, OAuth or not, and carries the tools', async () => {
+    const { provider } = fakeOAuth();
+    for (const oauth of [undefined, provider]) {
+      await withServer({ oauth }, async (base) => {
+        for (const path of SERVER_CARD_PATHS) {
+          const response = await fetch(`${base}${path}`);
+          assert.equal(response.status, 200, path);
+          assert.match(response.headers.get('content-type') ?? '', /application\/mcp-server-card\+json/);
+          assert.equal(response.headers.get('access-control-allow-origin'), '*');
+          assert.match(response.headers.get('vary') ?? '', /Host/);
+          const card = (await response.json()) as Card;
+          assert.deepEqual(validateServerCard(card), [], `${path} must match the v1 schema`);
+
+          assert.equal(card.name, 'com.captureze/mcp');
+          assert.deepEqual(card.remotes[0]!.supportedProtocolVersions, [...SUPPORTED_PROTOCOL_VERSIONS]);
+          const tools = card._meta['com.captureze/tools'] as { name: string; inputSchema: unknown }[];
+          assert.ok(tools.some((tool) => tool.name === 'captureze_capture_url'));
+          assert.ok(tools.every((tool) => tool.inputSchema));
+
+          const auth = card._meta['com.captureze/authentication'] as {
+            required: boolean;
+            oauth: { resourceMetadata: string } | null;
+          };
+          assert.equal(auth.required, true);
+          if (oauth) {
+            assert.equal(card.remotes[0]!.url, 'https://mcp.captureze.com/mcp');
+            assert.equal(
+              auth.oauth?.resourceMetadata,
+              'https://mcp.captureze.com/.well-known/oauth-protected-resource/mcp',
+            );
+            // OAuth clients sign in instead of being asked for a header.
+            assert.equal(card.remotes[0]!.headers[0]!.isRequired, false);
+          } else {
+            assert.equal(auth.oauth, null);
+            assert.equal(card.remotes[0]!.headers[0]!.isRequired, true);
+          }
+        }
+      });
+    }
+  });
+
+  it('says no sign-in is needed where the environment holds the key', async () => {
+    const config = loadConfig({ CAPTUREZE_API_KEY: 'cap_env' } as NodeJS.ProcessEnv);
+    await withServer({ config }, async (base) => {
+      const card = (await (await fetch(`${base}/mcp/server-card`)).json()) as Card;
+      assert.deepEqual(validateServerCard(card), []);
+      assert.equal((card._meta['com.captureze/authentication'] as { required: boolean }).required, false);
+      assert.equal(card.remotes[0]!.headers[0]!.isRequired, false);
+    });
+  });
+
+  it('is listed in the AI Catalog at the well-known path', async () => {
+    const { provider } = fakeOAuth();
+    await withServer({ oauth: provider }, async (base) => {
+      const response = await fetch(`${base}/.well-known/ai-catalog.json`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /application\/ai-catalog\+json/);
+      const catalog = (await response.json()) as { entries: { type: string; url: string }[] };
+      assert.deepEqual(
+        catalog.entries.map((entry) => [entry.type, entry.url]),
+        [['application/mcp-server-card+json', 'https://mcp.captureze.com/mcp/server-card']],
+      );
+    });
+  });
+
+  it('answers with the tools even when a list callback would need the API', async () => {
+    await withServer({}, async (base) => {
+      const response = await fetch(`${base}/mcp/server-card`);
+      assert.equal(response.status, 200);
+      const tools = ((await response.json()) as Card)._meta['com.captureze/tools'] as unknown[];
+      assert.ok(tools.length > 10);
+    });
+  });
+});
+
+describe('anonymous discovery on /mcp', () => {
+  it('is off by default: initialize without a credential is challenged', async () => {
+    const { provider } = fakeOAuth();
+    await withServer({ oauth: provider }, async (base) => {
+      const response = await rpc(base, INITIALIZE);
+      assert.equal(response.status, 401);
+      assert.match(response.headers.get('www-authenticate') ?? '', /resource_metadata=/);
+    });
+  });
+
+  it('when on, answers initialize and tools/list without a credential', async () => {
+    const { provider } = fakeOAuth();
+    await withServer({ oauth: provider, anonymousDiscovery: true }, async (base) => {
+      const init = await rpc(base, INITIALIZE);
+      assert.equal(init.status, 200);
+      assert.match(await init.text(), /"name":"captureze"/);
+
+      const list = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+      assert.equal(list.status, 200);
+      assert.match(await list.text(), /captureze_capture_url/);
+    });
+  });
+
+  it('when on, still challenges a tool call, alone or hidden in a batch', async () => {
+    const { provider } = fakeOAuth();
+    const { fetchImpl, authorizations } = upstream();
+    await withServer({ oauth: provider, anonymousDiscovery: true, fetchImpl }, async (base) => {
+      const call = await callTool(base, {});
+      assert.equal(call.status, 401);
+      assert.match(call.headers.get('www-authenticate') ?? '', /resource_metadata=/);
+
+      const batch = await rpc(base, [
+        { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'captureze_account_status', arguments: {} },
+        },
+      ]);
+      assert.equal(batch.status, 401);
+      assert.equal(authorizations.length, 0);
     });
   });
 });

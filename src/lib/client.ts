@@ -118,6 +118,12 @@ export class CapturezeClient {
     extraHeaders: Record<string, string> = {},
     passStatuses: number[] = [],
   ): Promise<{ status: number; body: T }> {
+    // A server started without a key still lists its tools (directories and
+    // clients read them before anyone signs in); calling one is where it stops.
+    if (!this.apiKey) {
+      throw new CapturezeApiError(401, 'No Captureze API key is configured for this server.', 'NO_API_KEY');
+    }
+
     const url = new URL(`${this.baseUrl}/api${path}`);
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
