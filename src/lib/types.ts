@@ -170,6 +170,8 @@ export interface ExecutionView {
   response?: { status: number; body: unknown } | null;
   /** Succeeded, but its capture has been deleted since. */
   capture_gone?: boolean;
+  /** The steps the capture has finished so far (see lib/stages.ts). */
+  stages?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -242,6 +244,83 @@ export interface BillingSubscription {
   trialDaysRemaining?: number | null;
   trialQuotaPlan?: string;
   [key: string]: unknown;
+}
+
+/** A capture across all sites, as GET /api/captures and /api/captures/:id shape it. */
+export interface CaptureRecord {
+  /** Screenshot UUID; the certificate ID once the screenshot is gone; the run's UUID for a failed run. */
+  id: string;
+  status: 'verified' | 'captured' | 'failed' | string;
+  certificate_id: string | null;
+  /** null when the site no longer exists. */
+  site: { id: string; name: string; url: string } | null;
+  page_url: string;
+  page_title?: string | null;
+  state: string | null;
+  captured_at: string;
+  duration_ms?: number | null;
+  comparison: { result: string; diff_percent: number | null; previous_screenshot_id?: string | null };
+  failure: { code: string; reason: string } | null;
+  retained: boolean;
+  thumbnail_url?: string | null;
+  /** Detail only. Relative paths are fetched with the same credential. */
+  links?: { image_url?: string | null; certificate_pdf_url?: string | null; verify_url?: string | null };
+  [key: string]: unknown;
+}
+
+export interface CaptureList {
+  total: number;
+  limit: number;
+  offset: number;
+  captures: CaptureRecord[];
+}
+
+/** POST /api/schedules/forecast: a proposed schedule. */
+export interface ForecastInput {
+  cron_expression: string;
+  timezone?: string;
+  capture_recipe?: 'single' | 'consent_flow';
+  recipe_config?: { reject_selector?: string | null } | null;
+  is_active?: boolean;
+  capture_now?: boolean;
+  /** The site being edited: its current schedule is replaced, not added to. */
+  schedule_id?: string;
+}
+
+export interface UsageForecast {
+  generated_at: string;
+  /** False: the account has no active plan or trial, so nothing runs. */
+  account_active: boolean;
+  period: { kind: string; start: string; end: string };
+  screenshots: {
+    limit: number | null;
+    used: number;
+    existing_schedules: number;
+    this_site: number;
+    projected: number;
+    over: number;
+    limit_reached_at: string | null;
+  };
+  sites: { limit: number | null; used: number; this_site: number };
+  this_site: {
+    stages_per_run: number;
+    runs_per_month: number;
+    screenshots_per_month: number;
+    capture_now: boolean;
+    next_runs: string[];
+  };
+  [key: string]: unknown;
+}
+
+export interface CaptureListFilters {
+  siteId?: string;
+  status?: 'all' | 'changed' | 'attention' | 'failed';
+  /** Substring of the page URL or a certificate ID, any case. */
+  q?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export interface BillingInfo {

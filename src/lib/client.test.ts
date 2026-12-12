@@ -261,5 +261,59 @@ describe('CapturezeClient', () => {
         },
       );
     });
+
+    it('says where the capture was when it gave up, from the steps the API reported', async () => {
+      const { fetchImpl } = scripted(json({ execution_id: EXECUTION, status: 'running' }, 202), [
+        {
+          execution_id: EXECUTION,
+          status: 'running',
+          stages: { queued: { status: 'ok' }, page_loaded: { status: 'ok' } },
+        },
+      ]);
+      await assert.rejects(
+        () => client(fetchImpl, 30).captureWithOutcome('site-1'),
+        (error: unknown) => {
+          assert.ok(error instanceof CaptureStillRunningError);
+          assert.match(error.message, /last seen taking the screenshot/);
+          return true;
+        },
+      );
+    });
+  });
+});
+
+describe('error hints', () => {
+  it('names a blocked account instead of blaming the key', () => {
+    const error = new CapturezeApiError(403, 'Account blocked', 'ACCOUNT_BLOCKED');
+    assert.match(error.hint, /blocked/);
+    assert.match(error.hint, /support/);
+    assert.doesNotMatch(error.hint, /key is valid/);
+  });
+
+  it('says a selector timeout will repeat with the same selector', () => {
+    const error = new CapturezeApiError(422, 'Selector never appeared', 'SELECTOR_TIMEOUT');
+    assert.match(error.hint, /wait_for_selector/);
+  });
+
+  it('falls back to the status for any other code', () => {
+    assert.match(new CapturezeApiError(403, 'Nope', 'SOMETHING_ELSE').hint, /not allowed/);
+  });
+});
+
+describe('captures across sites', () => {
+  it('sends only the filters given', async () => {
+    const urls: string[] = [];
+    const client = new CapturezeClient({
+      baseUrl: 'https://captureze.com',
+      apiKey: 'cap_test',
+      fetchImpl: async (url) => {
+        urls.push(url);
+        return new Response(JSON.stringify({ total: 0, limit: 10, offset: 0, captures: [] }));
+      },
+    });
+    await client.listCaptures({ q: 'example.com', status: 'changed' });
+    await client.getCapture('CZ-1/2');
+    assert.equal(urls[0], 'https://captureze.com/api/captures?status=changed&q=example.com');
+    assert.equal(urls[1], 'https://captureze.com/api/captures/CZ-1%2F2');
   });
 });

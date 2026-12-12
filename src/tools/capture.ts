@@ -15,6 +15,7 @@ import {
 import type { Screenshot } from '../lib/types.ts';
 import { loadPublicSite, toPublicCapture, toPublicGeo, toPublicRun } from '../lib/public.ts';
 import type { CaptureOutcome } from '../lib/client.ts';
+import { findCapture, toPublicCaptureRecord } from '../lib/captures.ts';
 
 const captureOptions = {
   full_page: z
@@ -299,6 +300,67 @@ export function registerCaptureTools(server: McpServer, ctx: ToolContext): void 
   );
 
   server.registerTool(
+    'captureze_find_captures',
+    {
+      title: 'Find captures across sites',
+      description:
+        'Searches captures across every site of the account, newest first — by page URL or certificate ID, ' +
+        'by date range, and by outcome. Use it for "what changed on my sites this week", "which captures failed" ' +
+        'or to find the capture behind a certificate ID. Failed runs are included (status "failed") with the ' +
+        'reason; their capture_id is the run id and has no image. For the history of one site with image URLs, ' +
+        'use captureze_list_captures.',
+      inputSchema: {
+        query: z
+          .string()
+          .max(200)
+          .optional()
+          .describe('Substring of the page URL, or a certificate ID. Any case.'),
+        site_id: z.string().uuid().optional().describe('Only this site.'),
+        status: z
+          .enum(['all', 'changed', 'attention', 'failed'])
+          .optional()
+          .describe(
+            '"changed": differs from the previous capture; "attention": failed, no independent timestamp, or a ' +
+              'location that did not match or could not be checked; "failed": failed runs only. Default "all".',
+          ),
+        from: z
+          .string()
+          .optional()
+          .describe('Earliest capture time: YYYY-MM-DD or ISO 8601 date-time (UTC unless it has an offset).'),
+        to: z
+          .string()
+          .optional()
+          .describe('Latest capture time; a bare date means through the end of that day (UTC).'),
+        limit: z.number().int().min(1).max(100).optional().describe('How many captures (default 10).'),
+        offset: z.number().int().min(0).optional().describe('Skip this many, for the next page.'),
+      },
+      annotations: { title: 'Find captures across sites', readOnlyHint: true, openWorldHint: true },
+    },
+    guard(async ({ query, site_id, status, from, to, limit, offset }) => {
+      const list = await ctx.client.listCaptures({
+        q: query?.trim() || undefined,
+        siteId: site_id,
+        status,
+        from,
+        to,
+        limit: limit ?? 10,
+        offset,
+      });
+      const captures = (list.captures ?? []).map(toPublicCaptureRecord);
+      const total = Number(list.total) || captures.length;
+      const start = Number(list.offset) || 0;
+      return toolResult(
+        captures.length === 0
+          ? 'No captures match.'
+          : `${captures.length} of ${total} capture(s)` +
+              (start + captures.length < total ? ` — pass offset ${start + captures.length} for more` : '') +
+              `:\n\n${jsonBlock(captures)}`,
+        { captures, count: captures.length, total },
+      );
+    }),
+  );
+
+  server.registerTool(
     'captureze_get_capture_image',
     {
       title: 'Look at a stored capture',
@@ -316,13 +378,14 @@ export function registerCaptureTools(server: McpServer, ctx: ToolContext): void 
       annotations: { title: 'Look at a stored capture', readOnlyHint: true, openWorldHint: true },
     },
     guard(async ({ site_id, capture_id, variant }) => {
-      const screenshots = await ctx.client.listScreenshots(site_id, 100);
-      const screenshot = capture_id ? screenshots.find((shot) => shot.id === capture_id) : screenshots[0];
+      const screenshot = capture_id
+        ? await findCapture(ctx.client, site_id, capture_id)
+        : (await ctx.client.listScreenshots(site_id, 1))[0];
 
       if (!screenshot) {
         return toolResult(
           capture_id
-            ? `Capture ${capture_id} is not among the last 100 captures of site ${site_id}.`
+            ? `Site ${site_id} has no stored capture ${capture_id}.`
             : `Site ${site_id} has no captures yet.`,
           { found: false },
         );

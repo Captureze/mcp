@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { CapturezeClient, type FetchLike } from './lib/client.ts';
@@ -14,7 +15,11 @@ import { registerSiteTools } from './tools/sites.ts';
 import type { ToolContext } from './tools/context.ts';
 
 export const SERVER_NAME = 'captureze';
-export const SERVER_VERSION = '0.1.0';
+// package.json sits one level above both src/server.ts and dist/server.js, and
+// the Docker image copies it, so the release tag, npm and the server card agree.
+export const SERVER_VERSION: string = (
+  JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+).version;
 
 const INSTRUCTIONS = `Captureze captures screenshots of web pages — once, or on a schedule — through a
 residential/datacenter proxy pool, keeps their history, and diffs each capture against the previous one.
@@ -23,7 +28,10 @@ Pick the tool by what the user is after:
 - "what does this page look like" / "screenshot this" -> captureze_capture_url
 - "watch this page" / "tell me when it changes" -> captureze_monitor_site
 - "did it change" / "what changed" -> captureze_list_captures, then captureze_compare_captures
-- "prove what it looked like" (legal, GDPR, ad compliance) -> captureze_get_capture_certificate
+- "what changed across my sites" / "which captures failed" / a certificate ID -> captureze_find_captures
+- "prove what it looked like" (legal, GDPR, ad compliance) -> captureze_get_capture_certificate; the signed PDF ->
+  captureze_get_certificate_pdf; a consent_flow capture's full package -> captureze_get_evidence_bundle
+- "how much will this schedule use" / before a frequent schedule -> captureze_forecast_usage
 - cookie banner work -> captureze_detect_consent_banner
 
 Captures take 10-60 seconds and cost the account a capture credit: never loop on the same URL. Creating or

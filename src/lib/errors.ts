@@ -18,6 +18,13 @@ export class CapturezeApiError extends Error {
 
   /** Guidance appended to the message so the model does not have to guess. */
   get hint(): string {
+    // A code names the case more precisely than its status, where the API sends one.
+    switch (this.code) {
+      case 'ACCOUNT_BLOCKED':
+        return 'This Captureze account is blocked, so every call is refused whichever key or token it uses. Tell the user to contact Captureze support — retrying will not help.';
+      case 'SELECTOR_TIMEOUT':
+        return 'The page loaded, but the wait_for_selector element never appeared. Check the selector against the live page or remove it — capturing again with the same selector will fail the same way.';
+    }
     switch (this.status) {
       case 401:
         return 'The Captureze API key is missing or invalid. Set CAPTUREZE_API_KEY (stdio) or send it as `Authorization: Bearer cap_...` (HTTP).';
@@ -48,6 +55,19 @@ export class CapturezeApiError extends Error {
   }
 }
 
+/** A file larger than this server will hold in memory; a person downloads it instead. */
+export class FileTooLargeError extends Error {
+  readonly bytes: number;
+
+  constructor(bytes: number, limit: number) {
+    super(
+      `The file is over ${Math.round(limit / 1024 / 1024)} MB (${bytes} bytes or more), too large to fetch here.`,
+    );
+    this.name = 'FileTooLargeError';
+    this.bytes = bytes;
+  }
+}
+
 export class CapturezeTimeoutError extends Error {
   constructor(timeoutMs: number, path: string) {
     super(
@@ -73,14 +93,18 @@ export class CaptureStillRunningError extends Error {
     executionId,
     scheduleId,
     idempotencyKey,
+    progress = null,
   }: {
     timeoutMs: number;
     executionId: string;
     scheduleId: string;
     idempotencyKey: string;
+    /** Where the capture was when this call gave up, from its reported steps. */
+    progress?: string | null;
   }) {
     super(
-      `The capture is still running after ${Math.round(timeoutMs / 1000)}s (execution ${executionId}, site ${scheduleId}). ` +
+      `The capture is still running after ${Math.round(timeoutMs / 1000)}s (execution ${executionId}, site ${scheduleId})` +
+        `${progress ? `; last seen ${progress}` : ''}. ` +
         'It will finish and be stored, and it is billed once. To get its result, call the same tool again with ' +
         `idempotency_key "${idempotencyKey}" — that returns this capture instead of taking a second one — ` +
         'or look it up with captureze_list_capture_runs. Do not retry without the key.',

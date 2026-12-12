@@ -3,7 +3,9 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolContext } from './context.ts';
 import { guard, resolveCaptureUrl } from '../lib/format.ts';
 import { loadPublicSite, toPublicCapture, toPublicSite } from '../lib/public.ts';
-import type { Schedule } from '../lib/types.ts';
+import type { CaptureRecord, Schedule } from '../lib/types.ts';
+import { findCapture } from '../lib/captures.ts';
+import { CapturezeApiError } from '../lib/errors.ts';
 
 /**
  * ChatGPT compatibility layer.
@@ -50,6 +52,19 @@ function matches(site: Schedule, query: string): boolean {
   return needle.split(/\s+/).some((token) => haystack.includes(token));
 }
 
+/** Account-wide capture search; null where the install has no /api/captures. */
+async function searchCaptures(ctx: ToolContext, query: string): Promise<CaptureRecord[] | null> {
+  // The API caps q at 200 characters.
+  const q = query.trim().slice(0, 200);
+  try {
+    const list = await ctx.client.listCaptures({ q: q || undefined, limit: 10 });
+    return list.captures ?? [];
+  } catch (error) {
+    if (error instanceof CapturezeApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 export function registerChatGptTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'search',
@@ -72,9 +87,34 @@ export function registerChatGptTools(server: McpServer, ctx: ToolContext): void 
         url: siteConsoleUrl(ctx.client.baseUrl, site.id),
       }));
 
-      // One level deeper for a small result set: the captures themselves are
-      // what a research query is usually after.
-      if (sites.length > 0 && sites.length <= 3) {
+      // The captures themselves are what a research query is usually after.
+      // One account-wide query finds them by page URL or certificate ID across
+      // every site. It matches one substring, so when it yields no capture to
+      // show — a several-word query, only failed runs or captures of deleted
+      // sites, or an install without the endpoint — the matched sites are read
+      // one by one instead.
+      const found = (await searchCaptures(ctx, query)) ?? [];
+      // A failed run has nothing to fetch, and a capture whose site is gone
+      // cannot be named by the site:capture id `fetch` takes.
+      const shown = found.filter((record) => record.site?.id && record.status !== 'failed');
+      if (shown.length > 0) {
+        for (const record of shown) {
+          const siteId = record.site!.id;
+          const name = record.site?.name ?? record.page_url;
+          const diff = record.comparison?.diff_percent;
+          results.push({
+            id: `${CAPTURE_PREFIX}${siteId}:${record.id}`,
+            title: `${name} — capture ${record.captured_at}`,
+            text:
+              `Capture of ${record.page_url} taken ${record.captured_at}. ` +
+              (diff === null || diff === undefined
+                ? 'No diff against a previous capture.'
+                : `${Number(diff).toFixed(2)}% changed vs the previous capture.`) +
+              (record.certificate_id ? ` Certificate ${record.certificate_id}.` : ''),
+            url: `${ctx.client.baseUrl}/app/captures/${encodeURIComponent(record.id)}`,
+          });
+        }
+      } else if (sites.length > 0 && sites.length <= 3) {
         for (const site of sites) {
           const captures = await ctx.client.listScreenshots(site.id, 5);
           for (const capture of captures) {
@@ -119,8 +159,7 @@ export function registerChatGptTools(server: McpServer, ctx: ToolContext): void 
       if (id.startsWith(CAPTURE_PREFIX)) {
         const [siteId, captureId] = id.slice(CAPTURE_PREFIX.length).split(':');
         if (!siteId || !captureId) throw new Error(`Malformed capture id "${id}".`);
-        const captures = await ctx.client.listScreenshots(siteId, 100);
-        const capture = captures.find((shot) => shot.id === captureId);
+        const capture = await findCapture(ctx.client, siteId, captureId);
         if (!capture) throw new Error(`Capture ${captureId} not found on site ${siteId}.`);
         const described = toPublicCapture(capture, ctx.client.baseUrl);
         const document = {
