@@ -297,3 +297,111 @@ describe('malformed requests', () => {
     });
   });
 });
+
+function rpc(base: string, body: unknown, headers: Record<string, string> = {}) {
+  return fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+const INITIALIZE = {
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'directory', version: '1' },
+  },
+};
+
+describe('server card', () => {
+  it('publishes every tool without a credential, OAuth or not', async () => {
+    const { provider } = fakeOAuth();
+    for (const oauth of [undefined, provider]) {
+      await withServer({ oauth }, async (base) => {
+        for (const path of ['/.well-known/mcp/server-card.json', '/.well-known/mcp.json']) {
+          const response = await fetch(`${base}${path}`);
+          assert.equal(response.status, 200, path);
+          assert.equal(response.headers.get('access-control-allow-origin'), '*');
+          const card = (await response.json()) as {
+            serverInfo: { name: string };
+            tools: { name: string; inputSchema: unknown }[];
+            authentication: { required: boolean; schemes: string[]; resourceMetadata?: string };
+          };
+          assert.equal(card.serverInfo.name, 'captureze');
+          assert.ok(card.tools.some((tool) => tool.name === 'captureze_capture_url'));
+          assert.ok(card.tools.every((tool) => tool.inputSchema));
+          assert.equal(card.authentication.required, true);
+          if (oauth) {
+            assert.ok(card.authentication.schemes.includes('oauth2'));
+            assert.equal(
+              card.authentication.resourceMetadata,
+              'https://mcp.captureze.com/.well-known/oauth-protected-resource/mcp',
+            );
+          }
+        }
+      });
+    }
+  });
+
+  it('calls no API to build it', async () => {
+    const { fetchImpl, authorizations } = upstream();
+    await withServer({ fetchImpl }, async (base) => {
+      await fetch(`${base}/.well-known/mcp/server-card.json`);
+      assert.equal(authorizations.length, 0);
+    });
+  });
+});
+
+describe('anonymous discovery on /mcp', () => {
+  it('is off by default: initialize without a credential is challenged', async () => {
+    const { provider } = fakeOAuth();
+    await withServer({ oauth: provider }, async (base) => {
+      const response = await rpc(base, INITIALIZE);
+      assert.equal(response.status, 401);
+      assert.match(response.headers.get('www-authenticate') ?? '', /resource_metadata=/);
+    });
+  });
+
+  it('when on, answers initialize and tools/list without a credential', async () => {
+    const { provider } = fakeOAuth();
+    await withServer({ oauth: provider, anonymousDiscovery: true }, async (base) => {
+      const init = await rpc(base, INITIALIZE);
+      assert.equal(init.status, 200);
+      assert.match(await init.text(), /"name":"captureze"/);
+
+      const list = await rpc(base, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+      assert.equal(list.status, 200);
+      assert.match(await list.text(), /captureze_capture_url/);
+    });
+  });
+
+  it('when on, still challenges a tool call, alone or hidden in a batch', async () => {
+    const { provider } = fakeOAuth();
+    const { fetchImpl, authorizations } = upstream();
+    await withServer({ oauth: provider, anonymousDiscovery: true, fetchImpl }, async (base) => {
+      const call = await callTool(base, {});
+      assert.equal(call.status, 401);
+      assert.match(call.headers.get('www-authenticate') ?? '', /resource_metadata=/);
+
+      const batch = await rpc(base, [
+        { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'captureze_account_status', arguments: {} },
+        },
+      ]);
+      assert.equal(batch.status, 401);
+      assert.equal(authorizations.length, 0);
+    });
+  });
+});

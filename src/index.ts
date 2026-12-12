@@ -57,8 +57,9 @@ Options
   --allowed-hosts a,b   Host header allowlist when binding beyond localhost
 
 Environment
-  CAPTUREZE_API_KEY     API key (cap_...). Required for stdio; the fallback for HTTP when a
-                        request carries no Authorization header.
+  CAPTUREZE_API_KEY     API key (cap_...). Needed by stdio to call tools (without it they are
+                        listed but refuse to run); the fallback for HTTP when a request
+                        carries no Authorization header.
   CAPTUREZE_BASE_URL    Captureze install (default https://captureze.com)
   CAPTUREZE_TIMEOUT_MS  Upstream timeout in ms (default 180000)
 
@@ -71,6 +72,12 @@ OAuth (--http only, optional)
   CLERK_SECRET_KEY           sk_live_... / sk_test_... (verifies access tokens)
   CAPTUREZE_MCP_PUBLIC_URL   this endpoint's public origin, e.g. https://mcp.captureze.com
                              (default: taken from the request)
+
+Discovery (--http)
+  The tool list is always public at /.well-known/mcp/server-card.json.
+  CAPTUREZE_MCP_ANONYMOUS_DISCOVERY=1   also answer initialize / tools/list / prompts/list /
+                             resources/list on /mcp without a credential. Off by default: a
+                             client that gets a working initialize may never start OAuth.
 
 A .env file in the working directory is loaded automatically.
 `;
@@ -108,18 +115,23 @@ async function main(): Promise<void> {
       host: cli.host,
       allowedHosts: cli.allowedHosts,
       oauth: oauthConfig ? new ClerkOAuthProvider(oauthConfig) : undefined,
+      anonymousDiscovery: /^(1|true|yes)$/i.test(process.env.CAPTUREZE_MCP_ANONYMOUS_DISCOVERY ?? ''),
     });
     return;
   }
 
+  // Without a key the server still starts and lists its tools: a client — or a
+  // directory checking the package — can see what it offers before a key is
+  // set, and every tool call answers with how to get one instead of the
+  // process dying on an empty pipe.
   if (!config.apiKey) {
     process.stderr.write(
-      'CAPTUREZE_API_KEY is not set. Create a key in the Captureze console (Settings -> API keys) and set it in the MCP server config.\n',
+      '[captureze-mcp] CAPTUREZE_API_KEY is not set: tools are listed, but calling one needs a key. ' +
+        'Create one in the Captureze console (Settings -> API keys) and set it in the MCP server config.\n',
     );
-    process.exit(1);
   }
 
-  const server = createCapturezeServer({ config, accessToken: config.apiKey });
+  const server = createCapturezeServer({ config, accessToken: config.apiKey ?? '' });
   // stdout belongs to the protocol — every log line goes to stderr.
   await server.connect(new StdioServerTransport());
   process.stderr.write(`[captureze-mcp] stdio ready -> ${config.baseUrl}\n`);

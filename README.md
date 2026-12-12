@@ -184,7 +184,7 @@ client configs are unaffected.
 
 | Variable                           | Default                 | Meaning                                                                                       |
 | ---------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------- |
-| `CAPTUREZE_API_KEY`                | —                       | API key. Required for stdio; the fallback for HTTP requests without an `Authorization` header |
+| `CAPTUREZE_API_KEY`                | —                       | API key. Needed by stdio to call tools (without it they are listed but refuse to run); the fallback for HTTP requests without an `Authorization` header |
 | `CAPTUREZE_BASE_URL`               | `https://captureze.com` | Captureze install (self-hosted or staging)                                                    |
 | `CAPTUREZE_TIMEOUT_MS`             | `180000`                | Upstream timeout — captures run a real browser and are slow                                   |
 | `CAPTUREZE_MAX_INLINE_IMAGE_BYTES` | `4500000`               | Above this, tools return a URL instead of inlining the image                                  |
@@ -229,6 +229,23 @@ chain, not an OpenID relying party.
 
 An unauthenticated `GET /mcp` is answered with the same `401` and pointer rather than `405`, so a
 connector that probes the endpoint before it knows how to authenticate is not sent to a dead end.
+
+### Tool discovery before sign-in
+
+Directories and clients that decide whether to install a server want its tool list before anyone
+signs in. Two ways to get it:
+
+- **Server card**, always on: `GET /.well-known/mcp/server-card.json` (also `/.well-known/mcp.json`)
+  returns the server's info, how it authenticates, and every tool, prompt and resource with its
+  schema — the same answers an authenticated `tools/list` gets.
+- **Anonymous listing on `/mcp`**, opt-in with `CAPTUREZE_MCP_ANONYMOUS_DISCOVERY=1`: `initialize`,
+  `tools/list`, `prompts/list`, `resources/list` and `ping` answer without a credential; a tool
+  call, `resources/read` or `prompts/get` still gets the `401`. It is off by default because a
+  connector whose `initialize` succeeds may decide the server needs no sign-in and never start
+  OAuth — try it on staging with each connector you support before turning it on in production.
+
+The stdio server starts without `CAPTUREZE_API_KEY` too: it lists its tools, and each call answers
+with how to get a key.
 
 ## Self-hosting the HTTP transport
 
