@@ -278,7 +278,7 @@ docker run --rm -p 8787:8787 -e HOST=0.0.0.0 \
 ```
 
 Images are published to `ghcr.io/captureze/mcp` on every push to `main` (`:latest` and an
-immutable `:main-<short-sha>`) and on every `v*` release tag (`:0.1.0`). Pin an immutable tag in
+immutable `:main-<short-sha>`) and on every `v*` release tag (`:0.2.0`). Pin an immutable tag in
 production — never `:latest`.
 
 The HTTP transport is **stateless and multi-tenant**: each request carries its own credential —

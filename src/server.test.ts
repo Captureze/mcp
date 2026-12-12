@@ -634,3 +634,13 @@ describe('captureze MCP server', () => {
     assert.match(block!.text, /monitoring on "0 9 \* \* \*"/);
   });
 });
+
+it('reports the version in package.json', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { SERVER_VERSION } = await import('./server.ts');
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+    version: string;
+  };
+  assert.equal(SERVER_VERSION, pkg.version);
+  assert.equal(SERVER_VERSION, '0.2.0');
+});
