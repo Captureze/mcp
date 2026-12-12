@@ -107,6 +107,87 @@ export function registerSiteTools(server: McpServer, ctx: ToolContext): void {
   );
 
   server.registerTool(
+    'captureze_forecast_usage',
+    {
+      title: 'Forecast capture usage',
+      description:
+        'Projects how many screenshots the account will have used by the end of its billing period if a schedule ' +
+        'is added or changed, against the plan limit — and when the limit would be reached. Writes nothing and ' +
+        'takes no capture. Call it before captureze_monitor_site or a cron change in captureze_update_site when ' +
+        'the schedule is frequent or the account is near its limit, and tell the user if it would run out. ' +
+        'A consent_flow site uses one screenshot per stage of each run.',
+      inputSchema: {
+        cron_expression: z.string().min(5).max(100).describe('The proposed 5-field cron.'),
+        timezone: z
+          .string()
+          .max(64)
+          .optional()
+          .describe('IANA timezone the cron is written in. Defaults to the server zone.'),
+        site_id: z
+          .string()
+          .uuid()
+          .optional()
+          .describe('Site being changed: its current schedule is replaced in the projection, not added to.'),
+        capture_recipe: z
+          .enum(['single', 'consent_flow'])
+          .optional()
+          .describe(
+            '"consent_flow" takes 3 screenshots per run (2 without a reject selector). Default "single".',
+          ),
+        reject_selector: z
+          .string()
+          .max(2000)
+          .optional()
+          .describe(
+            'consent_flow only: the reject button selector. Without one a run takes 2 screenshots, not 3.',
+          ),
+        capture_now: z
+          .boolean()
+          .optional()
+          .describe('New site only: count the first capture taken on creation (default true).'),
+      },
+      annotations: { title: 'Forecast capture usage', readOnlyHint: true, openWorldHint: true },
+    },
+    guard(async ({ cron_expression, timezone, site_id, capture_recipe, reject_selector, capture_now }) => {
+      const forecast = await ctx.client.forecastUsage({
+        cron_expression,
+        ...(timezone ? { timezone } : {}),
+        ...(site_id ? { schedule_id: site_id } : {}),
+        ...(capture_recipe ? { capture_recipe } : {}),
+        ...(capture_recipe === 'consent_flow'
+          ? { recipe_config: { reject_selector: reject_selector ?? null } }
+          : {}),
+        ...(capture_now === undefined ? {} : { capture_now }),
+      });
+      const shots = forecast.screenshots;
+      const site = forecast.this_site;
+      const limit = shots.limit;
+      const lines = [
+        `This schedule: ${site.runs_per_month} run(s) a month × ${site.stages_per_run} screenshot(s) = ` +
+          `${site.screenshots_per_month} a month` +
+          (site.next_runs.length > 0 ? `; next runs ${site.next_runs.join(', ')}.` : '.'),
+        `By ${forecast.period.end} (end of this ${forecast.period.kind} period): ${shots.projected} projected ` +
+          `(${shots.used} used so far, ${shots.existing_schedules} from other sites, ${shots.this_site} from this one)` +
+          (limit === null ? ', no screenshot limit.' : ` of ${limit}.`),
+        shots.over > 0
+          ? `Over the limit by ${shots.over}` +
+            (shots.limit_reached_at ? `, reached around ${shots.limit_reached_at}` : '') +
+            ': captures stop until the next period unless the plan is upgraded. Tell the user before going ahead.'
+          : 'Within the limit.',
+      ];
+      if (!forecast.account_active) {
+        lines.push('The account has no active plan or trial, so nothing would run at all.');
+      }
+      if (!site_id && forecast.sites.limit !== null && forecast.sites.used + 1 > forecast.sites.limit) {
+        lines.push(
+          `A new site would exceed the site limit (${forecast.sites.used} of ${forecast.sites.limit}).`,
+        );
+      }
+      return toolResult(lines.join('\n'), { forecast });
+    }),
+  );
+
+  server.registerTool(
     'captureze_monitor_site',
     {
       title: 'Start monitoring a site',

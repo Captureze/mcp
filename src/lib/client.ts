@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { CaptureStillRunningError, CapturezeApiError, CapturezeTimeoutError } from './errors.ts';
+import { describeProgress } from './stages.ts';
 import type { ServerConfig } from './config.ts';
 import type {
   BillingInfo,
   CaptureList,
   CaptureListFilters,
   CaptureRecord,
+  ForecastInput,
+  UsageForecast,
   CaptureCertificate,
   ConsentDetectionResponse,
   DiffTrendPoint,
@@ -48,6 +51,13 @@ export interface CaptureOutcome {
    * its options may differ from the ones asked for.
    */
   source: 'own' | 'replayed' | 'joined';
+}
+
+export interface DownloadedFile {
+  data: string;
+  mimeType: string;
+  bytes: number;
+  filename: string | null;
 }
 
 export interface DownloadedImage {
@@ -320,6 +330,7 @@ export class CapturezeClient {
           executionId,
           scheduleId,
           idempotencyKey,
+          progress: describeProgress(execution.stages),
         });
       }
       await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
@@ -346,6 +357,81 @@ export class CapturezeClient {
       limit: filters.limit,
       offset: filters.offset,
     });
+  }
+
+  /** A certificate's PDF, by Certificate ID or by the capture's id. Pro and up. */
+  certificatePdf(target: { certificateId?: string; captureId?: string }): Promise<DownloadedFile | null> {
+    const path = target.certificateId
+      ? `/certificates/by-id/${encodeURIComponent(target.certificateId)}/download`
+      : `/certificates/${encodeURIComponent(target.captureId ?? '')}/download`;
+    return this.downloadFile(path, 'application/pdf');
+  }
+
+  /**
+   * The evidence bundle of one consent_flow capture: a ZIP with every stage's
+   * image, the pre-consent network log, a multi-state PDF and the methodology.
+   */
+  evidenceBundle(scheduleId: string, sessionGroup: string): Promise<DownloadedFile | null> {
+    return this.downloadFile(
+      `/schedules/${encodeURIComponent(scheduleId)}/sessions/${encodeURIComponent(sessionGroup)}/bundle`,
+      'application/zip',
+    );
+  }
+
+  /** Projected screenshot usage to the end of the billing period. Writes nothing. */
+  forecastUsage(input: ForecastInput): Promise<UsageForecast> {
+    return this.request<UsageForecast>('POST', '/schedules/forecast', input);
+  }
+
+  /**
+   * A file from the API with the same credential. Null on 202, which these
+   * endpoints answer while the file is still being generated; any other
+   * non-2xx is the usual API error.
+   */
+  private async downloadFile(path: string, expectedType: string): Promise<DownloadedFile | null> {
+    if (!this.apiKey) {
+      throw new CapturezeApiError(401, 'No Captureze API key is configured for this server.', 'NO_API_KEY');
+    }
+    const url = `${this.baseUrl}/api${path}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      let response: Response;
+      try {
+        response = await this.fetchImpl(url, {
+          headers: { Authorization: `Bearer ${this.apiKey}`, Accept: `${expectedType}, application/json` },
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError')
+          throw new CapturezeTimeoutError(this.timeoutMs, path);
+        throw error;
+      }
+      if (response.status === 202) return null;
+      if (!response.ok) {
+        const text = await response.text();
+        let parsed: unknown;
+        try {
+          parsed = text ? JSON.parse(text) : undefined;
+        } catch {
+          parsed = undefined;
+        }
+        throw apiError(response.status, parsed, text.slice(0, 300) || `GET ${path} failed`);
+      }
+      const mimeType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+      if (mimeType !== expectedType) {
+        throw new Error(`Expected ${expectedType} from ${path}, got ${mimeType || 'no content type'}.`);
+      }
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.byteLength > MAX_DOWNLOAD_BYTES) {
+        throw new Error(`Refusing to download a ${buffer.byteLength}-byte file`);
+      }
+      const disposition = response.headers.get('content-disposition') ?? '';
+      const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? null;
+      return { data: buffer.toString('base64'), mimeType, bytes: buffer.byteLength, filename };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** One capture by screenshot UUID or certificate ID, however old. */

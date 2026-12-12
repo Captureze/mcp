@@ -126,6 +126,9 @@ stdio locally, `https://your-host/mcp` remotely. Details for each in
 | `captureze_compare_captures`                                          | Pixel-diff any two captures (Pro)                                               |
 | `captureze_diff_trend`                                                | How much a page has been moving (Pro)                                           |
 | `captureze_get_capture_certificate`                                   | Certificate of Capture for evidence, with its RFC 3161 timestamp (Starter+)     |
+| `captureze_get_certificate_pdf`                                       | The signed certificate PDF, by Certificate ID or capture id (Pro)               |
+| `captureze_get_evidence_bundle`                                       | ZIP of a consent_flow capture: every stage, network log, PDF, methodology       |
+| `captureze_forecast_usage`                                            | Screenshots a schedule would use by period end, against the plan limit          |
 | `captureze_detect_consent_banner` / `captureze_get_consent_detection` | Find the cookie banner and its selectors                                        |
 | `captureze_account_status`                                            | Plan, entitlements, usage against limits                                        |
 | `search` / `fetch`                                                    | ChatGPT-compatible views over the same data                                     |

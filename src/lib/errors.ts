@@ -80,14 +80,18 @@ export class CaptureStillRunningError extends Error {
     executionId,
     scheduleId,
     idempotencyKey,
+    progress = null,
   }: {
     timeoutMs: number;
     executionId: string;
     scheduleId: string;
     idempotencyKey: string;
+    /** Where the capture was when this call gave up, from its reported steps. */
+    progress?: string | null;
   }) {
     super(
-      `The capture is still running after ${Math.round(timeoutMs / 1000)}s (execution ${executionId}, site ${scheduleId}). ` +
+      `The capture is still running after ${Math.round(timeoutMs / 1000)}s (execution ${executionId}, site ${scheduleId})` +
+        `${progress ? `; last seen ${progress}` : ''}. ` +
         'It will finish and be stored, and it is billed once. To get its result, call the same tool again with ' +
         `idempotency_key "${idempotencyKey}" — that returns this capture instead of taking a second one — ` +
         'or look it up with captureze_list_capture_runs. Do not retry without the key.',

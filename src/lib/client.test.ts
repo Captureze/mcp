@@ -261,6 +261,24 @@ describe('CapturezeClient', () => {
         },
       );
     });
+
+    it('says where the capture was when it gave up, from the steps the API reported', async () => {
+      const { fetchImpl } = scripted(json({ execution_id: EXECUTION, status: 'running' }, 202), [
+        {
+          execution_id: EXECUTION,
+          status: 'running',
+          stages: { queued: { status: 'ok' }, page_loaded: { status: 'ok' } },
+        },
+      ]);
+      await assert.rejects(
+        () => client(fetchImpl, 30).captureWithOutcome('site-1'),
+        (error: unknown) => {
+          assert.ok(error instanceof CaptureStillRunningError);
+          assert.match(error.message, /last seen taking the screenshot/);
+          return true;
+        },
+      );
+    });
   });
 });
 

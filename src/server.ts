@@ -24,7 +24,9 @@ Pick the tool by what the user is after:
 - "watch this page" / "tell me when it changes" -> captureze_monitor_site
 - "did it change" / "what changed" -> captureze_list_captures, then captureze_compare_captures
 - "what changed across my sites" / "which captures failed" / a certificate ID -> captureze_find_captures
-- "prove what it looked like" (legal, GDPR, ad compliance) -> captureze_get_capture_certificate
+- "prove what it looked like" (legal, GDPR, ad compliance) -> captureze_get_capture_certificate; the signed PDF ->
+  captureze_get_certificate_pdf; a consent_flow capture's full package -> captureze_get_evidence_bundle
+- "how much will this schedule use" / before a frequent schedule -> captureze_forecast_usage
 - cookie banner work -> captureze_detect_consent_banner
 
 Captures take 10-60 seconds and cost the account a capture credit: never loop on the same URL. Creating or

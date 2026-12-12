@@ -170,6 +170,8 @@ export interface ExecutionView {
   response?: { status: number; body: unknown } | null;
   /** Succeeded, but its capture has been deleted since. */
   capture_gone?: boolean;
+  /** The steps the capture has finished so far (see lib/stages.ts). */
+  stages?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -271,6 +273,43 @@ export interface CaptureList {
   limit: number;
   offset: number;
   captures: CaptureRecord[];
+}
+
+/** POST /api/schedules/forecast: a proposed schedule. */
+export interface ForecastInput {
+  cron_expression: string;
+  timezone?: string;
+  capture_recipe?: 'single' | 'consent_flow';
+  recipe_config?: { reject_selector?: string | null } | null;
+  is_active?: boolean;
+  capture_now?: boolean;
+  /** The site being edited: its current schedule is replaced, not added to. */
+  schedule_id?: string;
+}
+
+export interface UsageForecast {
+  generated_at: string;
+  /** False: the account has no active plan or trial, so nothing runs. */
+  account_active: boolean;
+  period: { kind: string; start: string; end: string };
+  screenshots: {
+    limit: number | null;
+    used: number;
+    existing_schedules: number;
+    this_site: number;
+    projected: number;
+    over: number;
+    limit_reached_at: string | null;
+  };
+  sites: { limit: number | null; used: number; this_site: number };
+  this_site: {
+    stages_per_run: number;
+    runs_per_month: number;
+    screenshots_per_month: number;
+    capture_now: boolean;
+    next_runs: string[];
+  };
+  [key: string]: unknown;
 }
 
 export interface CaptureListFilters {
