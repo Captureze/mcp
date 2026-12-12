@@ -131,6 +131,43 @@ const FRAMES = [
   },
 ];
 
+/**
+ * GET /api/captures rows. `OLD_ID` is older than the 100 captures a site's own
+ * list returns, so only /api/captures/:id reaches it.
+ */
+const OLD_ID = '0d0d0d0d-0000-4000-8000-000000000001';
+
+const RECORDS = [
+  {
+    id: OLD_ID,
+    status: 'verified',
+    certificate_id: 'CZ-OLD-0001',
+    site: { id: SECRET_SITE.id, name: SECRET_SITE.name, url: SECRET_SITE.url },
+    page_url: 'https://members.example.com/',
+    state: 'single',
+    captured_at: '2025-01-02T03:04:05Z',
+    comparison: { result: 'changed', diff_percent: 4.2, previous_screenshot_id: 'f-older' },
+    failure: null,
+    retained: true,
+    links: { image_url: '/screenshots/m/old.png' },
+    user_id: SECRETS.user_id,
+    internal_note: SECRETS.internal,
+  },
+  {
+    id: '99999999-9999-4999-8999-999999999999',
+    status: 'failed',
+    certificate_id: null,
+    site: { id: SECRET_SITE.id, name: SECRET_SITE.name, url: SECRET_SITE.url },
+    page_url: 'https://members.example.com/',
+    state: null,
+    captured_at: '2026-10-10T07:00:00Z',
+    comparison: { result: 'failed', diff_percent: null },
+    failure: { code: 'SELECTOR_TIMEOUT', reason: 'The wait_for_selector element never appeared.' },
+    retained: false,
+    internal_note: SECRETS.internal,
+  },
+];
+
 const BILLING = {
   hasSubscription: true,
   subscription: {
@@ -174,6 +211,14 @@ function fakeApi() {
       return json(site, 201);
     }
     if (url.endsWith('/api/billing')) return json(BILLING);
+    if (/\/api\/captures\?/.test(url)) {
+      return json({ total: RECORDS.length, limit: 10, offset: 0, captures: RECORDS });
+    }
+    const record = /\/api\/captures\/([^/?]+)$/.exec(url);
+    if (record) {
+      const found = RECORDS.find((entry) => entry.id === decodeURIComponent(record[1]!));
+      return found ? json(found) : json({ error: 'Capture not found' }, 404);
+    }
     if (/\/api\/schedules\/[^/]+\/capture/.test(url) && method === 'POST') {
       const siteId = /schedules\/([^/]+)\/capture/.exec(url)![1]!;
       captures.push(siteId);
@@ -258,6 +303,8 @@ describe('public shapes', () => {
         await call(client, 'captureze_monitor_site', { url: SECRET_SITE.url, cron_expression: '0 9 * * *' }),
       ],
       ['list_captures', await call(client, 'captureze_list_captures', { site_id: id })],
+      ['find_captures', await call(client, 'captureze_find_captures', { query: 'members' })],
+      ['fetch old capture', await call(client, 'fetch', { id: `capture:${id}:${OLD_ID}` })],
       ['list_capture_runs', await call(client, 'captureze_list_capture_runs', { site_id: id })],
       ['account_status', await call(client, 'captureze_account_status')],
     ];
@@ -429,6 +476,10 @@ describe('search', () => {
           ]),
           { headers: { 'content-type': 'application/json' } },
         );
+      }
+      // An install from before /api/captures: search reads the sites one by one.
+      if (/\/api\/captures/.test(url)) {
+        return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
       }
       if (url.endsWith('/api/schedules') && (init?.method ?? 'GET') === 'GET') {
         const site = {
@@ -607,5 +658,76 @@ describe('diff_trend', () => {
     const client = await connect(fetchImpl);
     const result = await call(client, 'captureze_diff_trend', { site_id: SECRET_SITE.id });
     assert.equal((result.structuredContent as Structured).average_diff_percent, 4.1948);
+  });
+});
+
+describe('captures across sites', () => {
+  it('search finds captures account-wide and links each to its capture page', async () => {
+    const client = await connect(fakeApi().fetchImpl);
+    const { structuredContent } = await call(client, 'search', { query: 'members' });
+    const results = (structuredContent as Structured).results as Structured[];
+    const old = results.find((entry) => entry.id === `capture:${SECRET_SITE.id}:${OLD_ID}`);
+    assert.ok(old, 'the account-wide capture is in the results');
+    assert.equal(old.url, `https://captureze.com/app/captures/${OLD_ID}`);
+    assert.match(String(old.text), /4\.20% changed/);
+    assert.ok(
+      !results.some((entry) => String(entry.id).includes('99999999')),
+      'a failed run has nothing to fetch and is left out',
+    );
+  });
+
+  it('fetch and get_capture_image reach a capture older than the site list', async () => {
+    const client = await connect(fakeApi().fetchImpl);
+    const fetched = await call(client, 'fetch', { id: `capture:${SECRET_SITE.id}:${OLD_ID}` });
+    const described = JSON.parse((fetched.structuredContent as Structured).text as string) as Structured;
+    assert.equal(described.capture_id, OLD_ID);
+    assert.equal(described.diff_percent, 4.2);
+    assert.equal(described.image_url, 'https://captureze.com/screenshots/m/old.png');
+
+    const image = await call(client, 'captureze_get_capture_image', {
+      site_id: SECRET_SITE.id,
+      capture_id: OLD_ID,
+    });
+    assert.equal((image.structuredContent as Structured).inlined, true);
+  });
+
+  it('does not hand out a capture under a site it does not belong to', async () => {
+    const client = await connect(fakeApi().fetchImpl);
+    const result = await client.callTool({
+      name: 'fetch',
+      arguments: { id: `capture:${OTHER_SITES[0]!.id}:${OLD_ID}` },
+    });
+    assert.equal(result.isError, true);
+  });
+
+  it('find_captures passes the filters and returns failures with their reason', async () => {
+    const api = fakeApi();
+    const urls: string[] = [];
+    const client = await connect(async (url, init) => {
+      urls.push(url);
+      return api.fetchImpl(url, init);
+    });
+    const { structuredContent } = await call(client, 'captureze_find_captures', {
+      query: 'CZ-OLD',
+      status: 'attention',
+      from: '2025-01-01',
+      to: '2026-12-31',
+      limit: 5,
+    });
+    const url = new URL(urls.find((entry) => entry.includes('/api/captures?'))!);
+    assert.equal(url.searchParams.get('q'), 'CZ-OLD');
+    assert.equal(url.searchParams.get('status'), 'attention');
+    assert.equal(url.searchParams.get('from'), '2025-01-01');
+    assert.equal(url.searchParams.get('to'), '2026-12-31');
+    assert.equal(url.searchParams.get('limit'), '5');
+
+    const captures = (structuredContent as Structured).captures as Structured[];
+    const failed = captures.find((capture) => capture.status === 'failed')!;
+    assert.deepEqual(failed.failure, {
+      code: 'SELECTOR_TIMEOUT',
+      reason: 'The wait_for_selector element never appeared.',
+    });
+    assert.equal(failed.image_stored, false);
+    assert.equal(captures[0]!.certificate_id, 'CZ-OLD-0001');
   });
 });

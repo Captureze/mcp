@@ -244,6 +244,46 @@ export interface BillingSubscription {
   [key: string]: unknown;
 }
 
+/** A capture across all sites, as GET /api/captures and /api/captures/:id shape it. */
+export interface CaptureRecord {
+  /** Screenshot UUID; the certificate ID once the screenshot is gone; the run's UUID for a failed run. */
+  id: string;
+  status: 'verified' | 'captured' | 'failed' | string;
+  certificate_id: string | null;
+  /** null when the site no longer exists. */
+  site: { id: string; name: string; url: string } | null;
+  page_url: string;
+  page_title?: string | null;
+  state: string | null;
+  captured_at: string;
+  duration_ms?: number | null;
+  comparison: { result: string; diff_percent: number | null; previous_screenshot_id?: string | null };
+  failure: { code: string; reason: string } | null;
+  retained: boolean;
+  thumbnail_url?: string | null;
+  /** Detail only. Relative paths are fetched with the same credential. */
+  links?: { image_url?: string | null; certificate_pdf_url?: string | null; verify_url?: string | null };
+  [key: string]: unknown;
+}
+
+export interface CaptureList {
+  total: number;
+  limit: number;
+  offset: number;
+  captures: CaptureRecord[];
+}
+
+export interface CaptureListFilters {
+  siteId?: string;
+  status?: 'all' | 'changed' | 'attention' | 'failed';
+  /** Substring of the page URL or a certificate ID, any case. */
+  q?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+
 export interface BillingInfo {
   hasSubscription?: boolean;
   subscription?: BillingSubscription | null;

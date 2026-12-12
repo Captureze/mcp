@@ -23,6 +23,7 @@ Pick the tool by what the user is after:
 - "what does this page look like" / "screenshot this" -> captureze_capture_url
 - "watch this page" / "tell me when it changes" -> captureze_monitor_site
 - "did it change" / "what changed" -> captureze_list_captures, then captureze_compare_captures
+- "what changed across my sites" / "which captures failed" / a certificate ID -> captureze_find_captures
 - "prove what it looked like" (legal, GDPR, ad compliance) -> captureze_get_capture_certificate
 - cookie banner work -> captureze_detect_consent_banner
 

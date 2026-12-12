@@ -3,6 +3,9 @@ import { CaptureStillRunningError, CapturezeApiError, CapturezeTimeoutError } fr
 import type { ServerConfig } from './config.ts';
 import type {
   BillingInfo,
+  CaptureList,
+  CaptureListFilters,
+  CaptureRecord,
   CaptureCertificate,
   ConsentDetectionResponse,
   DiffTrendPoint,
@@ -324,6 +327,24 @@ export class CapturezeClient {
       undefined,
       { limit },
     );
+  }
+
+  /** Captures across every site of the account, newest first. */
+  listCaptures(filters: CaptureListFilters = {}): Promise<CaptureList> {
+    return this.request<CaptureList>('GET', '/captures', undefined, {
+      site_id: filters.siteId,
+      status: filters.status,
+      q: filters.q,
+      from: filters.from,
+      to: filters.to,
+      limit: filters.limit,
+      offset: filters.offset,
+    });
+  }
+
+  /** One capture by screenshot UUID or certificate ID, however old. */
+  getCapture(id: string): Promise<CaptureRecord> {
+    return this.request<CaptureRecord>('GET', `/captures/${encodeURIComponent(id)}`);
   }
 
   listExecutions(scheduleId: string, limit = 20): Promise<Execution[]> {

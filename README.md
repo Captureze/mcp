@@ -16,7 +16,10 @@ with MCP support.
 
 ## Requirements
 
-- A Captureze API key (`cap_...`) — Captureze console → **Settings → API keys**
+- A Captureze account. Remote clients (claude.ai, ChatGPT) sign in with OAuth on any plan,
+  including the trial. An API key (`cap_...`, Captureze console → **Settings → API keys**) is what
+  stdio and header-based clients use; creating one needs the **Pro** plan or higher (the trial
+  includes it), so on Starter connect through OAuth instead
 - Node.js 20+ — only if you run the server yourself (stdio, or a self-hosted HTTP deployment)
 
 ## Quick start
@@ -109,22 +112,23 @@ stdio locally, `https://your-host/mcp` remotely. Details for each in
 
 ## Tools
 
-| Tool                                                                  | What it does                                                                   |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `captureze_capture_url`                                               | Screenshot a URL now; returns the image and the change vs the previous capture |
-| `captureze_capture_site`                                              | Capture an existing site with its stored settings                              |
-| `captureze_list_sites` / `captureze_get_site`                         | What the account monitors                                                      |
-| `captureze_monitor_site`                                              | Start capturing a page on a cron                                               |
-| `captureze_update_site` / `captureze_delete_site`                     | Change or remove a site (delete is destructive)                                |
-| `captureze_list_captures`                                             | Capture history with per-capture change percentages                            |
-| `captureze_get_capture_image`                                         | Look at a stored capture, or its diff overlay                                  |
-| `captureze_list_capture_runs`                                         | Execution log — why a scheduled capture failed                                 |
-| `captureze_compare_captures`                                          | Pixel-diff any two captures (Pro)                                              |
-| `captureze_diff_trend`                                                | How much a page has been moving (Pro)                                          |
-| `captureze_get_capture_certificate`                                   | Certificate of Capture for evidence, with its RFC 3161 timestamp (Starter+)    |
-| `captureze_detect_consent_banner` / `captureze_get_consent_detection` | Find the cookie banner and its selectors                                       |
-| `captureze_account_status`                                            | Plan, entitlements, usage against limits                                       |
-| `search` / `fetch`                                                    | ChatGPT-compatible views over the same data                                    |
+| Tool                                                                  | What it does                                                                    |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `captureze_capture_url`                                               | Screenshot a URL now; returns the image and the change vs the previous capture  |
+| `captureze_capture_site`                                              | Capture an existing site with its stored settings                               |
+| `captureze_list_sites` / `captureze_get_site`                         | What the account monitors                                                       |
+| `captureze_monitor_site`                                              | Start capturing a page on a cron                                                |
+| `captureze_update_site` / `captureze_delete_site`                     | Change or remove a site (delete is destructive)                                 |
+| `captureze_list_captures`                                             | Capture history with per-capture change percentages                             |
+| `captureze_find_captures`                                             | Search captures across all sites: by URL, certificate ID, date, change, failure |
+| `captureze_get_capture_image`                                         | Look at a stored capture, or its diff overlay                                   |
+| `captureze_list_capture_runs`                                         | Execution log — why a scheduled capture failed                                  |
+| `captureze_compare_captures`                                          | Pixel-diff any two captures (Pro)                                               |
+| `captureze_diff_trend`                                                | How much a page has been moving (Pro)                                           |
+| `captureze_get_capture_certificate`                                   | Certificate of Capture for evidence, with its RFC 3161 timestamp (Starter+)     |
+| `captureze_detect_consent_banner` / `captureze_get_consent_detection` | Find the cookie banner and its selectors                                        |
+| `captureze_account_status`                                            | Plan, entitlements, usage against limits                                        |
+| `search` / `fetch`                                                    | ChatGPT-compatible views over the same data                                     |
 
 Resources: `captureze://sites`, `captureze://viewport-presets`.
 Prompts: `watch-page`, `evidence-pack`, `consent-audit`.

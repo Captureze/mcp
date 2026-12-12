@@ -18,6 +18,13 @@ export class CapturezeApiError extends Error {
 
   /** Guidance appended to the message so the model does not have to guess. */
   get hint(): string {
+    // A code names the case more precisely than its status, where the API sends one.
+    switch (this.code) {
+      case 'ACCOUNT_BLOCKED':
+        return 'This Captureze account is blocked, so every call is refused whichever key or token it uses. Tell the user to contact Captureze support — retrying will not help.';
+      case 'SELECTOR_TIMEOUT':
+        return 'The page loaded, but the wait_for_selector element never appeared. Check the selector against the live page or remove it — capturing again with the same selector will fail the same way.';
+    }
     switch (this.status) {
       case 401:
         return 'The Captureze API key is missing or invalid. Set CAPTUREZE_API_KEY (stdio) or send it as `Authorization: Bearer cap_...` (HTTP).';

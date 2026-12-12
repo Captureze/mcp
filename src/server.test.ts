@@ -80,6 +80,8 @@ function fakeApi({
     // A small store, so a site created or changed by one request is what the
     // next request reads back — tools re-read the site they answer with.
     if (url.endsWith('/api/schedules') && method === 'GET') return json(store);
+    // No account-wide matches: search falls back to reading sites one by one.
+    if (/\/api\/captures\?/.test(url)) return json({ total: 0, limit: 10, offset: 0, captures: [] });
     if (url.endsWith('/api/schedules') && method === 'POST') {
       createBodies.push(JSON.parse(String(init?.body)));
       const created = { ...SITE, ...JSON.parse(String(init?.body)) };
