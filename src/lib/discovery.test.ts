@@ -20,6 +20,25 @@ describe('isDiscoveryOnly', () => {
 describe('a server without a key', () => {
   const config = loadConfig({} as NodeJS.ProcessEnv);
 
+  it('reads the surface without calling the API, even holding a working key', async () => {
+    // A real-looking key, so a list callback that reached for the API would
+    // get as far as fetchImpl instead of stopping at the missing-key guard.
+    let upstreamCalls = 0;
+    const surface = await readServerSurface(() =>
+      createCapturezeServer({
+        config,
+        accessToken: 'cap_test',
+        fetchImpl: async () => {
+          upstreamCalls += 1;
+          return new Response('[]', { headers: { 'content-type': 'application/json' } });
+        },
+      }),
+    );
+    assert.ok(surface.tools.length > 10);
+    assert.ok(surface.resources.length > 0);
+    assert.equal(upstreamCalls, 0);
+  });
+
   it('lists its tools', async () => {
     const surface = await readServerSurface((token) => createCapturezeServer({ config, accessToken: token }));
     assert.ok(surface.tools.length > 10);

@@ -74,7 +74,7 @@ OAuth (--http only, optional)
                              (default: taken from the request)
 
 Discovery (--http)
-  The tool list is always public at /.well-known/mcp/server-card.json.
+  The Server Card (with the tool list) is always public at /mcp/server-card.
   CAPTUREZE_MCP_ANONYMOUS_DISCOVERY=1   also answer initialize / tools/list / prompts/list /
                              resources/list on /mcp without a credential. Off by default: a
                              client that gets a working initialize may never start OAuth.

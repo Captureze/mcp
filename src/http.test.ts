@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import { readFileSync } from 'node:fs';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import formats from 'ajv-formats';
+import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/sdk/types.js';
 import { createHttpApp, type HttpOptions } from './http.ts';
 import { loadConfig } from './lib/config.ts';
 import type { FetchLike } from './lib/client.ts';
@@ -321,41 +325,107 @@ const INITIALIZE = {
   },
 };
 
+const SERVER_CARD_SCHEMA = JSON.parse(
+  readFileSync(new URL('./lib/fixtures/server-card.v1.schema.json', import.meta.url), 'utf8'),
+) as object;
+
+function validateServerCard(card: unknown): string[] {
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  formats.default(ajv);
+  ajv.addSchema(SERVER_CARD_SCHEMA, 'server-card.json');
+  const validate = ajv.getSchema('server-card.json#/$defs/ServerCard')!;
+  return validate(card)
+    ? []
+    : (validate.errors ?? []).map(
+        (error: { instancePath: string; message?: string }) => `${error.instancePath} ${error.message}`,
+      );
+}
+
+type Card = {
+  name: string;
+  version: string;
+  remotes: {
+    url: string;
+    supportedProtocolVersions: string[];
+    headers: { name: string; isRequired: boolean }[];
+  }[];
+  _meta: Record<string, unknown>;
+};
+
+const SERVER_CARD_PATHS = ['/mcp/server-card', '/.well-known/mcp/server-card.json', '/.well-known/mcp.json'];
+
 describe('server card', () => {
-  it('publishes every tool without a credential, OAuth or not', async () => {
+  it('is a valid SEP-2127 card on every path, OAuth or not, and carries the tools', async () => {
     const { provider } = fakeOAuth();
     for (const oauth of [undefined, provider]) {
       await withServer({ oauth }, async (base) => {
-        for (const path of ['/.well-known/mcp/server-card.json', '/.well-known/mcp.json']) {
+        for (const path of SERVER_CARD_PATHS) {
           const response = await fetch(`${base}${path}`);
           assert.equal(response.status, 200, path);
+          assert.match(response.headers.get('content-type') ?? '', /application\/mcp-server-card\+json/);
           assert.equal(response.headers.get('access-control-allow-origin'), '*');
-          const card = (await response.json()) as {
-            serverInfo: { name: string };
-            tools: { name: string; inputSchema: unknown }[];
-            authentication: { required: boolean; schemes: string[]; resourceMetadata?: string };
+          assert.match(response.headers.get('vary') ?? '', /Host/);
+          const card = (await response.json()) as Card;
+          assert.deepEqual(validateServerCard(card), [], `${path} must match the v1 schema`);
+
+          assert.equal(card.name, 'com.captureze/mcp');
+          assert.deepEqual(card.remotes[0]!.supportedProtocolVersions, [...SUPPORTED_PROTOCOL_VERSIONS]);
+          const tools = card._meta['com.captureze/tools'] as { name: string; inputSchema: unknown }[];
+          assert.ok(tools.some((tool) => tool.name === 'captureze_capture_url'));
+          assert.ok(tools.every((tool) => tool.inputSchema));
+
+          const auth = card._meta['com.captureze/authentication'] as {
+            required: boolean;
+            oauth: { resourceMetadata: string } | null;
           };
-          assert.equal(card.serverInfo.name, 'captureze');
-          assert.ok(card.tools.some((tool) => tool.name === 'captureze_capture_url'));
-          assert.ok(card.tools.every((tool) => tool.inputSchema));
-          assert.equal(card.authentication.required, true);
+          assert.equal(auth.required, true);
           if (oauth) {
-            assert.ok(card.authentication.schemes.includes('oauth2'));
+            assert.equal(card.remotes[0]!.url, 'https://mcp.captureze.com/mcp');
             assert.equal(
-              card.authentication.resourceMetadata,
+              auth.oauth?.resourceMetadata,
               'https://mcp.captureze.com/.well-known/oauth-protected-resource/mcp',
             );
+            // OAuth clients sign in instead of being asked for a header.
+            assert.equal(card.remotes[0]!.headers[0]!.isRequired, false);
+          } else {
+            assert.equal(auth.oauth, null);
+            assert.equal(card.remotes[0]!.headers[0]!.isRequired, true);
           }
         }
       });
     }
   });
 
-  it('calls no API to build it', async () => {
-    const { fetchImpl, authorizations } = upstream();
-    await withServer({ fetchImpl }, async (base) => {
-      await fetch(`${base}/.well-known/mcp/server-card.json`);
-      assert.equal(authorizations.length, 0);
+  it('says no sign-in is needed where the environment holds the key', async () => {
+    const config = loadConfig({ CAPTUREZE_API_KEY: 'cap_env' } as NodeJS.ProcessEnv);
+    await withServer({ config }, async (base) => {
+      const card = (await (await fetch(`${base}/mcp/server-card`)).json()) as Card;
+      assert.deepEqual(validateServerCard(card), []);
+      assert.equal((card._meta['com.captureze/authentication'] as { required: boolean }).required, false);
+      assert.equal(card.remotes[0]!.headers[0]!.isRequired, false);
+    });
+  });
+
+  it('is listed in the AI Catalog at the well-known path', async () => {
+    const { provider } = fakeOAuth();
+    await withServer({ oauth: provider }, async (base) => {
+      const response = await fetch(`${base}/.well-known/ai-catalog.json`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /application\/ai-catalog\+json/);
+      const catalog = (await response.json()) as { entries: { type: string; url: string }[] };
+      assert.deepEqual(
+        catalog.entries.map((entry) => [entry.type, entry.url]),
+        [['application/mcp-server-card+json', 'https://mcp.captureze.com/mcp/server-card']],
+      );
+    });
+  });
+
+  it('answers with the tools even when a list callback would need the API', async () => {
+    await withServer({}, async (base) => {
+      const response = await fetch(`${base}/mcp/server-card`);
+      assert.equal(response.status, 200);
+      const tools = ((await response.json()) as Card)._meta['com.captureze/tools'] as unknown[];
+      assert.ok(tools.length > 10);
     });
   });
 });

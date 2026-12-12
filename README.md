@@ -235,9 +235,14 @@ connector that probes the endpoint before it knows how to authenticate is not se
 Directories and clients that decide whether to install a server want its tool list before anyone
 signs in. Two ways to get it:
 
-- **Server card**, always on: `GET /.well-known/mcp/server-card.json` (also `/.well-known/mcp.json`)
-  returns the server's info, how it authenticates, and every tool, prompt and resource with its
-  schema — the same answers an authenticated `tools/list` gets.
+- **Server Card**, always on: `GET /mcp/server-card` — the location
+  [SEP-2127](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2127-mcp-server-cards.md)
+  reserves — is a valid v1 Server Card (`com.captureze/mcp`, the endpoint, supported protocol
+  versions, how to authenticate), and `GET /.well-known/ai-catalog.json` is the AI Catalog that
+  points at it. The standard card lists no tools, so the same tools, prompts and resources an
+  authenticated `tools/list` returns ride along under `_meta` (`com.captureze/tools`, …). The same
+  card is also served at `/.well-known/mcp/server-card.json` and `/.well-known/mcp.json`, where
+  directories built on earlier drafts look.
 - **Anonymous listing on `/mcp`**, opt-in with `CAPTUREZE_MCP_ANONYMOUS_DISCOVERY=1`: `initialize`,
   `tools/list`, `prompts/list`, `resources/list` and `ping` answer without a credential; a tool
   call, `resources/read` or `prompts/get` still gets the `401`. It is off by default because a
