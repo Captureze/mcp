@@ -89,14 +89,17 @@ export function registerChatGptTools(server: McpServer, ctx: ToolContext): void 
 
       // The captures themselves are what a research query is usually after.
       // One account-wide query finds them by page URL or certificate ID across
-      // every site. It matches one substring, so a several-word query that
-      // finds nothing there, or an install without the endpoint, falls back
-      // to reading the matched sites one by one.
-      const found = await searchCaptures(ctx, query);
-      if (found && found.length > 0) {
-        for (const record of found) {
-          const siteId = record.site?.id;
-          if (!siteId || record.status === 'failed') continue;
+      // every site. It matches one substring, so when it yields no capture to
+      // show — a several-word query, only failed runs or captures of deleted
+      // sites, or an install without the endpoint — the matched sites are read
+      // one by one instead.
+      const found = (await searchCaptures(ctx, query)) ?? [];
+      // A failed run has nothing to fetch, and a capture whose site is gone
+      // cannot be named by the site:capture id `fetch` takes.
+      const shown = found.filter((record) => record.site?.id && record.status !== 'failed');
+      if (shown.length > 0) {
+        for (const record of shown) {
+          const siteId = record.site!.id;
           const name = record.site?.name ?? record.page_url;
           const diff = record.comparison?.diff_percent;
           results.push({

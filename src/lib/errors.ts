@@ -55,6 +55,19 @@ export class CapturezeApiError extends Error {
   }
 }
 
+/** A file larger than this server will hold in memory; a person downloads it instead. */
+export class FileTooLargeError extends Error {
+  readonly bytes: number;
+
+  constructor(bytes: number, limit: number) {
+    super(
+      `The file is over ${Math.round(limit / 1024 / 1024)} MB (${bytes} bytes or more), too large to fetch here.`,
+    );
+    this.name = 'FileTooLargeError';
+    this.bytes = bytes;
+  }
+}
+
 export class CapturezeTimeoutError extends Error {
   constructor(timeoutMs: number, path: string) {
     super(

@@ -207,14 +207,119 @@ describe('captureze_forecast_usage', () => {
   it('replaces the site being edited instead of adding a site', async () => {
     const { calls, fetchImpl } = api({
       '/schedules/forecast': json({ ...FORECAST, screenshots: { ...FORECAST.screenshots, over: 0 } }),
+      [`/schedules/${SITE}`]: json({ id: SITE, capture_recipe: 'single', timezone: null }),
     });
     const client = await connect(fetchImpl);
     const result = (await client.callTool({
       name: 'captureze_forecast_usage',
       arguments: { cron_expression: '0 9 * * *', site_id: SITE },
     })) as Result;
-    assert.equal(JSON.parse(String(calls[0]!.init!.body)).schedule_id, SITE);
+    const sent = JSON.parse(String(calls.find((call) => call.url.endsWith('/forecast'))!.init!.body));
+    assert.equal(sent.schedule_id, SITE);
+    assert.equal(sent.capture_recipe, undefined);
     assert.match(result.content[0]!.text!, /Within the limit/);
     assert.doesNotMatch(result.content[0]!.text!, /site limit/);
+  });
+});
+
+describe('captureze_forecast_usage on an existing site', () => {
+  it("keeps the site's recipe, reject selector and timezone unless told otherwise", async () => {
+    const { calls, fetchImpl } = api({
+      '/schedules/forecast': json(FORECAST),
+      [`/schedules/${SITE}`]: json({
+        id: SITE,
+        capture_recipe: 'consent_flow',
+        recipe_config: { accept_selector: '#ok', reject_selector: '#no' },
+        timezone: 'Europe/Madrid',
+      }),
+    });
+    const client = await connect(fetchImpl);
+    await client.callTool({
+      name: 'captureze_forecast_usage',
+      arguments: { cron_expression: '0 * * * *', site_id: SITE },
+    });
+    const sent = JSON.parse(String(calls.find((call) => call.url.endsWith('/forecast'))!.init!.body));
+    assert.deepEqual(sent, {
+      cron_expression: '0 * * * *',
+      timezone: 'Europe/Madrid',
+      schedule_id: SITE,
+      capture_recipe: 'consent_flow',
+      recipe_config: { reject_selector: '#no' },
+    });
+
+    await client.callTool({
+      name: 'captureze_forecast_usage',
+      arguments: { cron_expression: '0 * * * *', site_id: SITE, capture_recipe: 'single', timezone: 'UTC' },
+    });
+    const overridden = JSON.parse(
+      String(calls.filter((call) => call.url.endsWith('/forecast'))[1]!.init!.body),
+    );
+    assert.equal(overridden.capture_recipe, 'single');
+    assert.equal(overridden.recipe_config, undefined);
+    assert.equal(overridden.timezone, 'UTC');
+  });
+});
+
+describe('files too large to fetch', () => {
+  it('a declared size over the limit is refused unread, with the console link', async () => {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(1024));
+      },
+    });
+    const { fetchImpl } = api({
+      '/bundle': () =>
+        new Response(body, {
+          headers: { 'content-type': 'application/zip', 'content-length': String(60 * 1024 * 1024) },
+        }),
+    });
+    const client = await connect(fetchImpl);
+    const result = (await client.callTool({
+      name: 'captureze_get_evidence_bundle',
+      arguments: { site_id: SITE, session_group: 'g1' },
+    })) as Result;
+    assert.notEqual(result.isError, true);
+    assert.equal(result.structuredContent?.inlined, false);
+    assert.match(result.content[0]!.text!, new RegExp(`too large to fetch here.*/app/sites/${SITE}`));
+    assert.ok(pulled <= 2, 'the body was not read');
+  });
+
+  it('an undeclared size stops being read once it passes the limit', async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(chunk);
+      },
+    });
+    const { fetchImpl } = api({
+      '/bundle': () => new Response(body, { headers: { 'content-type': 'application/zip' } }),
+    });
+    const client = await connect(fetchImpl);
+    const result = (await client.callTool({
+      name: 'captureze_get_evidence_bundle',
+      arguments: { site_id: SITE, session_group: 'g1' },
+    })) as Result;
+    assert.equal(result.structuredContent?.inlined, false);
+    assert.ok(sent <= 53, `read ${sent} MB of an endless body`);
+  });
+});
+
+describe('attached files', () => {
+  it('always name the console page, for clients that cannot keep the attachment', async () => {
+    const { fetchImpl } = api({ '/download': file(PDF, 'application/pdf', 'certificate-CZ-1.pdf') });
+    const client = await connect(fetchImpl);
+    const result = (await client.callTool({
+      name: 'captureze_get_certificate_pdf',
+      arguments: { certificate_id: 'CZ-1' },
+    })) as Result;
+    assert.match(
+      result.content[0]!.text!,
+      /attached\. If this client cannot save the attachment, download it from https:\/\/captureze\.com\/app\/captures\/CZ-1/,
+    );
+    assert.equal(result.structuredContent?.console_url, 'https://captureze.com/app/captures/CZ-1');
   });
 });

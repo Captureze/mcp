@@ -127,7 +127,10 @@ export function registerSiteTools(server: McpServer, ctx: ToolContext): void {
           .string()
           .uuid()
           .optional()
-          .describe('Site being changed: its current schedule is replaced in the projection, not added to.'),
+          .describe(
+            'Site being changed: its current schedule is replaced in the projection, not added to. Its recipe, ' +
+              'reject selector and timezone are used unless given here.',
+          ),
         capture_recipe: z
           .enum(['single', 'consent_flow'])
           .optional()
@@ -149,14 +152,26 @@ export function registerSiteTools(server: McpServer, ctx: ToolContext): void {
       annotations: { title: 'Forecast capture usage', readOnlyHint: true, openWorldHint: true },
     },
     guard(async ({ cron_expression, timezone, site_id, capture_recipe, reject_selector, capture_now }) => {
+      // The API takes a proposal as given: without a recipe it counts one
+      // screenshot a run, without a zone it reads the cron in the server's.
+      // A change to an existing site keeps what the site already has.
+      const existing = site_id ? await ctx.client.getSchedule(site_id) : null;
+      const existingConfig = (existing?.recipe_config ?? {}) as { reject_selector?: unknown };
+      const recipe =
+        capture_recipe ?? (existing?.capture_recipe === 'consent_flow' ? 'consent_flow' : undefined);
+      const rejectSelector =
+        reject_selector ??
+        (typeof existingConfig.reject_selector === 'string' ? existingConfig.reject_selector : null);
+      const zone =
+        timezone ||
+        (typeof existing?.timezone === 'string' && existing.timezone ? existing.timezone : undefined);
+
       const forecast = await ctx.client.forecastUsage({
         cron_expression,
-        ...(timezone ? { timezone } : {}),
+        ...(zone ? { timezone: zone } : {}),
         ...(site_id ? { schedule_id: site_id } : {}),
-        ...(capture_recipe ? { capture_recipe } : {}),
-        ...(capture_recipe === 'consent_flow'
-          ? { recipe_config: { reject_selector: reject_selector ?? null } }
-          : {}),
+        ...(recipe ? { capture_recipe: recipe } : {}),
+        ...(recipe === 'consent_flow' ? { recipe_config: { reject_selector: rejectSelector } } : {}),
         ...(capture_now === undefined ? {} : { capture_now }),
       });
       const shots = forecast.screenshots;

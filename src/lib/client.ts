@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { CaptureStillRunningError, CapturezeApiError, CapturezeTimeoutError } from './errors.ts';
+import {
+  CaptureStillRunningError,
+  CapturezeApiError,
+  CapturezeTimeoutError,
+  FileTooLargeError,
+} from './errors.ts';
 import { describeProgress } from './stages.ts';
 import type { ServerConfig } from './config.ts';
 import type {
@@ -422,10 +427,14 @@ export class CapturezeClient {
       if (mimeType !== expectedType) {
         throw new Error(`Expected ${expectedType} from ${path}, got ${mimeType || 'no content type'}.`);
       }
-      const buffer = Buffer.from(await response.arrayBuffer());
-      if (buffer.byteLength > MAX_DOWNLOAD_BYTES) {
-        throw new Error(`Refusing to download a ${buffer.byteLength}-byte file`);
+      // Refused before it is read where the size is declared, and cut off as
+      // soon as it passes the limit where it is not (a streamed ZIP has none).
+      const declared = Number(response.headers.get('content-length'));
+      if (Number.isFinite(declared) && declared > MAX_DOWNLOAD_BYTES) {
+        await response.body?.cancel();
+        throw new FileTooLargeError(declared, MAX_DOWNLOAD_BYTES);
       }
+      const buffer = await readCapped(response, MAX_DOWNLOAD_BYTES);
       const disposition = response.headers.get('content-disposition') ?? '';
       const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? null;
       return { data: buffer.toString('base64'), mimeType, bytes: buffer.byteLength, filename };
@@ -577,4 +586,23 @@ function apiError(status: number, parsed: unknown, fallback: string): CapturezeA
     typeof payload.code === 'string' ? payload.code : undefined,
     payload,
   );
+}
+
+/** The body, unless it grows past `limit` bytes: then the read stops and FileTooLargeError is thrown. */
+async function readCapped(response: Response, limit: number): Promise<Buffer> {
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      throw new FileTooLargeError(total, limit);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks, total);
 }

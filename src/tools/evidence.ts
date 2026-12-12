@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolContext } from './context.ts';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { formatBytes, guard, jsonBlock, toolResult } from '../lib/format.ts';
+import { FileTooLargeError } from '../lib/errors.ts';
 import type { DownloadedFile } from '../lib/client.ts';
 
 export function registerEvidenceTools(server: McpServer, ctx: ToolContext): void {
@@ -74,20 +75,16 @@ export function registerEvidenceTools(server: McpServer, ctx: ToolContext): void
       const label = certificate_id
         ? `Certificate ${certificate_id}`
         : `The certificate of capture ${capture_id}`;
-      const file = await ctx.client.certificatePdf({ certificateId: certificate_id, captureId: capture_id });
-      if (!file) {
-        return toolResult(`${label}: the PDF is still being generated. Ask again in a minute.`, {
-          pending: true,
-        });
-      }
-      const name = file.filename ?? `certificate-${certificate_id ?? capture_id}.pdf`;
-      return fileResult(
-        `${label} as PDF`,
-        name,
-        file,
-        ctx.config.maxInlineImageBytes,
-        consoleHint(ctx, certificate_id),
-      );
+      const target = certificate_id ?? capture_id!;
+      return deliverFile({
+        label: `${label} as PDF`,
+        defaultName: `certificate-${target}.pdf`,
+        pending: `${label}: the PDF is still being generated. Ask again in a minute.`,
+        // The capture page takes a Certificate ID or a capture id alike.
+        consoleUrl: `${ctx.client.baseUrl}/app/captures/${encodeURIComponent(target)}`,
+        maxInlineBytes: ctx.config.maxInlineImageBytes,
+        fetch: () => ctx.client.certificatePdf({ certificateId: certificate_id, captureId: capture_id }),
+      });
     }),
   );
 
@@ -112,53 +109,66 @@ export function registerEvidenceTools(server: McpServer, ctx: ToolContext): void
       annotations: { title: 'Get the consent evidence bundle', readOnlyHint: true, openWorldHint: true },
     },
     guard(async ({ site_id, session_group }) => {
-      const file = await ctx.client.evidenceBundle(site_id, session_group);
-      if (!file) {
-        return toolResult('The evidence bundle is not ready yet. Ask again in a minute.', { pending: true });
-      }
-      return fileResult(
-        `Evidence bundle for session ${session_group} of site ${site_id}`,
-        file.filename ?? `evidence-${session_group}.zip`,
-        file,
-        ctx.config.maxInlineImageBytes,
-        `Download it from the site's page in the Captureze console: ${ctx.client.baseUrl}/app/sites/${site_id}`,
-      );
+      return deliverFile({
+        label: `Evidence bundle for session ${session_group} of site ${site_id}`,
+        defaultName: `evidence-${session_group}.zip`,
+        pending: 'The evidence bundle is not ready yet. Ask again in a minute.',
+        consoleUrl: `${ctx.client.baseUrl}/app/sites/${encodeURIComponent(site_id)}`,
+        maxInlineBytes: ctx.config.maxInlineImageBytes,
+        fetch: () => ctx.client.evidenceBundle(site_id, session_group),
+      });
     }),
   );
 }
 
-function consoleHint(ctx: ToolContext, certificateId: string | undefined): string {
-  return certificateId
-    ? `Download it from ${ctx.client.baseUrl}/app/captures/${encodeURIComponent(certificateId)}`
-    : `Download it from the capture's page in the Captureze console (${ctx.client.baseUrl}/app/captures)`;
-}
-
 /**
- * A downloaded file as an embedded resource, which clients can save or hand
- * on; above the inline limit, its size and where a person can get it instead.
+ * A file the API serves, as an embedded resource a client can save or hand
+ * on. Not every client keeps a binary attachment, so the answer always names
+ * the console page a person can download it from too; above the inline limit,
+ * or too large to fetch at all, that page is the answer.
  */
-function fileResult(
-  label: string,
-  filename: string,
-  file: DownloadedFile,
-  maxInlineBytes: number,
-  fallback: string,
-): CallToolResult {
-  const meta = { filename, mime_type: file.mimeType, bytes: file.bytes };
-  if (file.bytes > maxInlineBytes) {
-    return toolResult(`${label} is ${formatBytes(file.bytes)}, too large to return inline. ${fallback}.`, {
-      ...meta,
+async function deliverFile(options: {
+  label: string;
+  defaultName: string;
+  pending: string;
+  consoleUrl: string;
+  maxInlineBytes: number;
+  fetch: () => Promise<DownloadedFile | null>;
+}): Promise<CallToolResult> {
+  const { label, consoleUrl } = options;
+  let file: DownloadedFile | null;
+  try {
+    file = await options.fetch();
+  } catch (error) {
+    if (!(error instanceof FileTooLargeError)) throw error;
+    return toolResult(`${label} is too large to fetch here. Download it from ${consoleUrl}`, {
       inlined: false,
+      console_url: consoleUrl,
     });
   }
-  return toolResult(`${label}: ${filename} (${formatBytes(file.bytes)}).`, { ...meta, inlined: true }, [
-    {
-      type: 'resource',
-      resource: {
-        uri: `captureze://files/${encodeURIComponent(filename)}`,
-        mimeType: file.mimeType,
-        blob: file.data,
+  if (!file) return toolResult(options.pending, { pending: true, console_url: consoleUrl });
+
+  const filename = file.filename ?? options.defaultName;
+  const meta = { filename, mime_type: file.mimeType, bytes: file.bytes, console_url: consoleUrl };
+  if (file.bytes > options.maxInlineBytes) {
+    return toolResult(
+      `${label} is ${formatBytes(file.bytes)}, too large to return inline. Download it from ${consoleUrl}`,
+      { ...meta, inlined: false },
+    );
+  }
+  return toolResult(
+    `${label}: ${filename} (${formatBytes(file.bytes)}), attached. ` +
+      `If this client cannot save the attachment, download it from ${consoleUrl}`,
+    { ...meta, inlined: true },
+    [
+      {
+        type: 'resource',
+        resource: {
+          uri: `captureze://files/${encodeURIComponent(filename)}`,
+          mimeType: file.mimeType,
+          blob: file.data,
+        },
       },
-    },
-  ]);
+    ],
+  );
 }

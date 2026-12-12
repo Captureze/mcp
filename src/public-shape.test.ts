@@ -676,6 +676,30 @@ describe('captures across sites', () => {
     );
   });
 
+  it('search falls back to the matched sites when the account-wide matches are all failed runs', async () => {
+    const api = fakeApi();
+    const client = await connect(async (url, init) => {
+      if (/\/api\/captures\?/.test(url)) {
+        return new Response(
+          JSON.stringify({
+            total: 1,
+            limit: 10,
+            offset: 0,
+            captures: RECORDS.filter((r) => r.status === 'failed'),
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return api.fetchImpl(url, init);
+    });
+    const { structuredContent } = await call(client, 'search', { query: 'members' });
+    const ids = ((structuredContent as Structured).results as Structured[]).map((entry) => entry.id);
+    assert.ok(
+      ids.includes(`capture:${SECRET_SITE.id}:f-pre`),
+      `per-site captures expected, got ${ids.join(', ')}`,
+    );
+  });
+
   it('fetch and get_capture_image reach a capture older than the site list', async () => {
     const client = await connect(fakeApi().fetchImpl);
     const fetched = await call(client, 'fetch', { id: `capture:${SECRET_SITE.id}:${OLD_ID}` });
