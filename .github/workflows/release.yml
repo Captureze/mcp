@@ -12,7 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # Required for npm provenance (and for trusted publishing, if enabled).
+      # npm trusted publishing: the job's OIDC token is the credential, and it
+      # also signs the provenance statement. No NPM_TOKEN secret is involved.
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +21,8 @@ jobs:
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
+      # Trusted publishing needs npm 11.5.1 or newer; Node 22 ships npm 10.
+      - run: npm install -g npm@11
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
@@ -37,6 +40,7 @@ jobs:
             exit 1
           fi
         if: startsWith(github.ref, 'refs/tags/v')
+      # Authenticates through OIDC, as the trusted publisher configured for
+      # @captureze/mcp on npmjs.com (Captureze/mcp, workflow release.yml). Do not
+      # set NODE_AUTH_TOKEN here: a stale token would be sent instead.
       - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
