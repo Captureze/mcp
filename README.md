@@ -312,8 +312,15 @@ git push --follow-tags
 ```
 
 The release workflow runs lint, format, typecheck, tests and build, checks the tag matches
-`package.json`, and publishes with provenance. It needs an `NPM_TOKEN` repository secret (an npm
-automation token), unless the repo is set up as a trusted publisher on npm.
+`package.json`, and publishes with provenance through npm trusted publishing: no token is stored
+anywhere. On npmjs.com the package's trusted publisher is GitHub Actions, repository
+`Captureze/mcp`, workflow `release.yml`; renaming the workflow file breaks publishing until that
+setting is updated.
+
+If a release fails at `npm publish`, fix the cause and re-run the failed job; the tag stays as it is.
+A re-run uses the workflow as it was at the tag, so if the fix is in the workflow itself, run
+**Release** by hand from `main` (Actions → Release → Run workflow) instead: it publishes the version
+in `package.json`.
 
 ## License
 
